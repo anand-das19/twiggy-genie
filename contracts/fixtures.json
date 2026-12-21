@@ -1,0 +1,262 @@
+{
+  "Health": {
+    "status": "ok"
+  },
+  "Credentials": {
+    "email": "demo@example.invalid",
+    "password": "fixture-only-password"
+  },
+  "Account": {
+    "user_id": "00000000-0000-4000-8000-000000000001"
+  },
+  "Token": {
+    "access_token": "fixture-token-not-valid-in-production",
+    "token_type": "Bearer",
+    "expires_at": "2027-01-01T12:00:00Z"
+  },
+  "EvalTokenRequest": {
+    "profile": {
+      "city": "Bengaluru",
+      "address": "Demo address",
+      "lat": 13.041,
+      "lng": 77.612,
+      "diet": "veg",
+      "allergens": [
+        "peanut"
+      ],
+      "budget_inr": 400
+    }
+  },
+  "Profile": {
+    "city": "Bengaluru",
+    "address": "Demo address",
+    "lat": 13.041,
+    "lng": 77.612,
+    "diet": "veg",
+    "allergens": [
+      "peanut"
+    ],
+    "budget_inr": 400
+  },
+  "ProfileResult": {
+    "profile": {
+      "city": "Bengaluru",
+      "address": "Demo address",
+      "lat": 13.041,
+      "lng": 77.612,
+      "diet": "veg",
+      "allergens": [
+        "peanut"
+      ],
+      "budget_inr": 400
+    }
+  },
+  "Search": {
+    "query": "dosa",
+    "veg": true,
+    "max_price": 400,
+    "max_eta": 30,
+    "quantity": 1
+  },
+  "SearchResult": {
+    "matches": [
+      {
+        "restaurant": {
+          "restaurant_id": "R001",
+          "name": "Chaat Hub 1",
+          "city": "Bengaluru",
+          "cuisine": "South Indian",
+          "rating": 4.7,
+          "is_open": true,
+          "open_hours": "10:00-23:00"
+        },
+        "eta_minutes": 11,
+        "dishes": [
+          {
+            "dish_id": "D0001",
+            "name": "Mysore Masala Dosa",
+            "veg_type": "veg",
+            "jain_friendly": false,
+            "allergens": [],
+            "unit_price_inr": 343,
+            "prep_minutes": 10,
+            "spice_level": 4,
+            "rating": 4.1,
+            "eta_minutes": 11,
+            "allowed": true,
+            "blocked_reason": null
+          }
+        ]
+      }
+    ]
+  },
+  "MenuInput": {
+    "restaurant_id": "R001"
+  },
+  "MenuResult": {
+    "restaurant": {
+      "restaurant_id": "R001",
+      "name": "Chaat Hub 1",
+      "city": "Bengaluru",
+      "cuisine": "South Indian",
+      "rating": 4.7,
+      "is_open": true,
+      "open_hours": "10:00-23:00"
+    },
+    "dishes": [
+      {
+        "dish_id": "D0001",
+        "name": "Mysore Masala Dosa",
+        "veg_type": "veg",
+        "jain_friendly": false,
+        "allergens": [],
+        "unit_price_inr": 343,
+        "prep_minutes": 10,
+        "spice_level": 4,
+        "rating": 4.1,
+        "eta_minutes": 11,
+        "allowed": true,
+        "blocked_reason": null
+      }
+    ]
+  },
+  "CartEdit": {
+    "dish_id": "D0001",
+    "quantity": 1,
+    "expected_revision": 0
+  },
+  "Cart": {
+    "revision": 1,
+    "restaurant_id": "R001",
+    "items": [
+      {
+        "dish_id": "D0001",
+        "name": "Mysore Masala Dosa",
+        "quantity": 1,
+        "unit_price_inr": 343
+      }
+    ],
+    "total_inr": 343,
+    "eta_minutes": 11,
+    "constraints": {},
+    "warnings": []
+  },
+  "Preview": {
+    "confirmation_id": "00000000-0000-4000-8000-000000000002",
+    "expires_at": "2027-01-01T12:05:00Z",
+    "high_value": false,
+    "cart": {
+      "revision": 1,
+      "restaurant_id": "R001",
+      "items": [
+        {
+          "dish_id": "D0001",
+          "name": "Mysore Masala Dosa",
+          "quantity": 1,
+          "unit_price_inr": 343
+        }
+      ],
+      "total_inr": 343,
+      "eta_minutes": 11,
+      "constraints": {},
+      "warnings": []
+    }
+  },
+  "Place": {
+    "confirmation_id": "00000000-0000-4000-8000-000000000002"
+  },
+  "OrderRef": {
+    "order_id": "00000000-0000-4000-8000-000000000003"
+  },
+  "Order": {
+    "order_id": "00000000-0000-4000-8000-000000000003",
+    "restaurant_id": "R001",
+    "status": "PLACED",
+    "items": [
+      {
+        "dish_id": "D0001",
+        "name": "Mysore Masala Dosa",
+        "quantity": 1,
+        "unit_price_inr": 343
+      }
+    ],
+    "total_inr": 343,
+    "eta_minutes": 11,
+    "placed_at": "2027-01-01T12:00:00Z",
+    "timeline": [
+      {
+        "status": "PLACED",
+        "at": "2027-01-01T12:00:00Z"
+      }
+    ]
+  },
+  "ChatTurn": {
+    "turn_id": "00000000-0000-4000-8000-000000000004",
+    "action": "message",
+    "text": "Get me a dosa under 400 rupees."
+  },
+  "ChatResult": {
+    "chat_id": "00000000-0000-4000-8000-000000000005",
+    "turn_id": "00000000-0000-4000-8000-000000000004",
+    "kind": "preview",
+    "message": "Check the total and confirm the order.",
+    "mode": "fixture",
+    "cart": {
+      "revision": 1,
+      "restaurant_id": "R001",
+      "items": [
+        {
+          "dish_id": "D0001",
+          "name": "Mysore Masala Dosa",
+          "quantity": 1,
+          "unit_price_inr": 343
+        }
+      ],
+      "total_inr": 343,
+      "eta_minutes": 11,
+      "constraints": {},
+      "warnings": []
+    },
+    "preview": {
+      "confirmation_id": "00000000-0000-4000-8000-000000000002",
+      "expires_at": "2027-01-01T12:05:00Z",
+      "high_value": false,
+      "cart": {
+        "revision": 1,
+        "restaurant_id": "R001",
+        "items": [
+          {
+            "dish_id": "D0001",
+            "name": "Mysore Masala Dosa",
+            "quantity": 1,
+            "unit_price_inr": 343
+          }
+        ],
+        "total_inr": 343,
+        "eta_minutes": 11,
+        "constraints": {},
+        "warnings": []
+      }
+    },
+    "order": null,
+    "matches": [],
+    "trace": [
+      {
+        "tool": "preview_order",
+        "outcome": "ok"
+      }
+    ],
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0
+    }
+  },
+  "Error": {
+    "error": {
+      "code": "ALLERGEN_BLOCKED",
+      "message": "The dish has a saved allergen.",
+      "request_id": "fixture-request"
+    }
+  },
+  "Empty": {}
+}

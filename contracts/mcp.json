@@ -1,0 +1,99 @@
+{
+  "version": "0.1.0",
+  "transport": {
+    "path": "/mcp",
+    "type": "streamable-http",
+    "protocol_version": "2025-11-25",
+    "auth": "Bearer"
+  },
+  "tools": [
+    {
+      "name": "search_restaurants",
+      "input_schema": "./schemas.json#/$defs/Search",
+      "output_schema": "./schemas.json#/$defs/SearchResult",
+      "operation_id": "searchRestaurants",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Find restaurants with suitable dishes."
+    },
+    {
+      "name": "get_menu",
+      "input_schema": "./schemas.json#/$defs/MenuInput",
+      "output_schema": "./schemas.json#/$defs/MenuResult",
+      "operation_id": "getMenu",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "List dishes and restrictions."
+    },
+    {
+      "name": "add_to_cart",
+      "input_schema": "./schemas.json#/$defs/CartEdit",
+      "output_schema": "./schemas.json#/$defs/Cart",
+      "operation_id": "editCart",
+      "annotations": {
+        "readOnlyHint": false,
+        "openWorldHint": false
+      },
+      "description": "Set the dish quantity. Use zero to remove the dish."
+    },
+    {
+      "name": "view_cart",
+      "input_schema": "./schemas.json#/$defs/Empty",
+      "output_schema": "./schemas.json#/$defs/Cart",
+      "operation_id": "viewCart",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Show the current cart."
+    },
+    {
+      "name": "preview_order",
+      "input_schema": "./schemas.json#/$defs/Empty",
+      "output_schema": "./schemas.json#/$defs/Preview",
+      "operation_id": "previewOrder",
+      "annotations": {
+        "readOnlyHint": false,
+        "openWorldHint": false
+      },
+      "description": "Create a confirmation ID and show the total."
+    },
+    {
+      "name": "place_order",
+      "input_schema": "./schemas.json#/$defs/Place",
+      "output_schema": "./schemas.json#/$defs/Order",
+      "operation_id": "placeOrder",
+      "annotations": {
+        "readOnlyHint": false,
+        "openWorldHint": false
+      },
+      "description": "Place a simulated order after user confirmation."
+    },
+    {
+      "name": "track_order",
+      "input_schema": "./schemas.json#/$defs/OrderRef",
+      "output_schema": "./schemas.json#/$defs/Order",
+      "operation_id": "trackOrder",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Show order status and events."
+    },
+    {
+      "name": "cancel_order",
+      "input_schema": "./schemas.json#/$defs/OrderRef",
+      "output_schema": "./schemas.json#/$defs/Order",
+      "operation_id": "cancelOrder",
+      "annotations": {
+        "readOnlyHint": false,
+        "openWorldHint": false
+      },
+      "description": "Cancel an order before preparation. Ask the user first."
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+.npmrc
+credentials.json
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.log
+*.sql.dump
+infrastructure/reports/raw/
+/datasets/provided/
+1797832421911-twiggy_genie_v1.zip
+twiggy_genie_v1/
+twiggy_genie_v1_sample_dataset/
+Twiggy Genie architecture and 2-day build plan.pdf
