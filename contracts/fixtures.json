@@ -14,18 +14,16 @@
     "token_type": "Bearer",
     "expires_at": "2027-01-01T12:00:00Z"
   },
+  "EvalToken": {
+    "token": "fixture-token-not-valid-in-production"
+  },
   "EvalTokenRequest": {
-    "profile": {
-      "city": "Bengaluru",
-      "address": "Demo address",
-      "lat": 13.041,
-      "lng": 77.612,
-      "diet": "veg",
-      "allergens": [
-        "peanut"
-      ],
-      "budget_inr": 400
-    }
+    "city": "Bengaluru",
+    "diet": "veg",
+    "allergens": [
+      "peanut"
+    ],
+    "budget": 400
   },
   "Profile": {
     "city": "Bengaluru",

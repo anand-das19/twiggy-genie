@@ -1,0 +1,37 @@
+{
+  "name": "twiggy-genie",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": ["backend", "mcp-agents", "ai-engine", "frontend"],
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "db:migrate": "tsx --env-file-if-exists=.env backend/scripts/migrate.ts",
+    "db:seed": "tsx --env-file-if-exists=.env backend/scripts/seed.ts",
+    "dev": "tsx --env-file-if-exists=.env infrastructure/src/server.ts",
+    "start": "tsx --env-file-if-exists=.env infrastructure/src/server.ts",
+    "generate:types": "npm run generate:types --workspaces",
+    "build": "npm run generate:types && npm run typecheck:fixture && npm run build --workspace @twiggy-genie/frontend",
+    "test": "npm run check:contracts && npm run test:fixture && npm run test:eval && npm test --workspaces",
+    "test:e2e": "playwright test --config infrastructure/e2e/playwright.config.ts",
+    "check:contracts": "node infrastructure/scripts/check-contracts.ts",
+    "dev:fixture": "node --env-file-if-exists=.env infrastructure/src/app.ts",
+    "eval": "node --env-file-if-exists=.env infrastructure/eval/run.ts",
+    "test:eval": "node --test tests/eval-harness.test.ts",
+    "test:fixture": "node --test tests/fixture-app.test.ts",
+    "typecheck:fixture": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.57.0",
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}

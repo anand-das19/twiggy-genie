@@ -1,0 +1,55 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://twiggy:ci-only@127.0.0.1:5432/twiggy
+      TEST_DATABASE_URL: postgresql://twiggy:ci-only@127.0.0.1:5432/twiggy_test
+      DATA_ARCHIVE: datasets/provided/twiggy_genie_v1.zip
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: twiggy
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: twiggy
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U twiggy -d twiggy"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:contracts
+      - run: npm run test:fixture
+      - name: Fetch the authorized catalog for integration tests
+        env:
+          ARCHIVE_URL: ${{ secrets.TWIGGY_DATA_ARCHIVE_URL }}
+        run: |
+          if [ -n "$ARCHIVE_URL" ]; then
+            mkdir -p "$(dirname "$DATA_ARCHIVE")"
+            curl --fail --silent --proto '=https' --proto-redir '=https' --location --output "$DATA_ARCHIVE" "$ARCHIVE_URL"
+          else
+            echo "The authorized archive is unavailable. Database and browser checks require this archive."
+          fi
+      - name: Verify the seeded application
+        run: |
+          if [ -f "$DATA_ARCHIVE" ]; then
+            PGPASSWORD=ci-only createdb -h 127.0.0.1 -U twiggy twiggy_test
+            DATABASE_URL="$TEST_DATABASE_URL" npm run db:migrate
+            DATABASE_URL="$TEST_DATABASE_URL" npm run db:seed
+            npm test
+            npx playwright install --with-deps chromium
+            npm run test:e2e
+          fi

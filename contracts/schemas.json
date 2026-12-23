@@ -135,6 +135,20 @@
         "expires_at"
       ]
     },
+    "EvalToken": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "token"
+      ]
+    },
     "City": {
       "type": "string",
       "enum": [
@@ -152,6 +166,7 @@
         "any",
         "veg",
         "egg",
+        "eggetarian",
         "nonveg",
         "jain"
       ]
@@ -249,12 +264,64 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "profile": {
-          "$ref": "#/$defs/Profile"
+        "city": {
+          "$ref": "#/$defs/City"
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lng": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "diet": {
+          "$ref": "#/$defs/Diet"
+        },
+        "allergens": {
+          "type": "array",
+          "maxItems": 9,
+          "items": {
+            "$ref": "#/$defs/Allergen"
+          },
+          "uniqueItems": true
+        },
+        "budget": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "budget_inr": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50000
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
-        "profile"
+        "city",
+        "diet",
+        "allergens"
       ]
     },
     "Constraints": {
@@ -739,6 +806,7 @@
       "type": "string",
       "enum": [
         "PLACED",
+        "ACCEPTED",
         "PREPARING",
         "OUT_FOR_DELIVERY",
         "DELIVERED",
