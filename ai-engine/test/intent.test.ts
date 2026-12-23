@@ -58,6 +58,61 @@ describe('strict intent validation', () => {
 })
 
 describe('retrieval', () => {
+  it('treats generic spicy food as a preference and keeps all applicable restrictions', async () => {
+    const text = 'Find something spicy under 300 within 30 minutes, no peanuts, vegetarian.'
+    const intent = { ...dosaIntent, action: 'search', query: 'spicy vegetarian dish', spice: 5, diet: 'veg', allergens: ['peanut'], budget_inr: 300, max_eta: 30 }
+    const { result, call } = mockTurn(text, intent)
+    await expect(result).resolves.toMatchObject({ kind: 'suggestions', intent: { query: null, spice: null } })
+    expect(call).toHaveBeenCalledExactlyOnceWith('search_restaurants', {
+      quantity: 1, max_eta: 30,
+      constraints: { diet: 'veg', exclude_allergens: ['peanut'], max_total_inr: 300, max_eta_minutes: 30 },
+    })
+  })
+
+  it('searches a generic Jain meal without a literal name filter', async () => {
+    const { result, call } = mockTurn('Find a light Jain lunch.', {
+      ...dosaIntent, action: 'search', query: 'light jain lunch', diet: 'jain', budget_inr: null,
+    }, { matches: [{ ...exampleMatch, dishes: [{ ...exampleDish, jain_friendly: true }] }] }, {
+      profile: { ...fixtures.Profile, diet: 'jain', budget_inr: null },
+    })
+    await expect(result).resolves.toMatchObject({ kind: 'suggestions' })
+    expect(call).toHaveBeenCalledExactlyOnceWith('search_restaurants', {
+      quantity: 1, constraints: { diet: 'jain', exclude_allergens: ['peanut'] },
+    })
+  })
+
+  it('preserves an explicit dish name and numeric spice requirement', async () => {
+    const { result, call } = mockTurn('Find dosa with spice level 5.', {
+      ...dosaIntent, action: 'search', spice: 5,
+    }, { matches: [] })
+    await expect(result).resolves.toMatchObject({ kind: 'question' })
+    expect(call).toHaveBeenCalledExactlyOnceWith('search_restaurants', {
+      query: 'dosa', spice: 5, quantity: 1,
+      constraints: { diet: 'veg', exclude_allergens: ['peanut'], max_total_inr: 400 },
+    })
+  })
+
+  it('asks for a level when the user makes a qualitative spice requirement mandatory', async () => {
+    const { result, call } = mockTurn('It must be spicy.', { ...dosaIntent, action: 'search', query: 'spicy dish', spice: 5 })
+    await expect(result).resolves.toMatchObject({ kind: 'question', message: 'What minimum spice level from 1 to 5 do you require?' })
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('ranks generic spicy suggestions by their returned spice levels without excluding mild dishes', async () => {
+    const mild = { ...exampleDish, spice_level: 1 }
+    const spicy = { ...exampleDish, dish_id: 'D0002', spice_level: 5 }
+    const { result } = mockTurn('Find something spicy.', {
+      ...dosaIntent, action: 'search', query: 'spicy food', spice: 5,
+    }, { matches: [{ ...exampleMatch, dishes: [mild, spicy] }] })
+    await expect(result).resolves.toMatchObject({ kind: 'suggestions', matches: [{ dishes: [spicy, mild] }] })
+  })
+
+  it('preserves an explicitly named restaurant that contains a meal word', async () => {
+    const { result, call } = mockTurn('Find the restaurant called Lunch.', { ...dosaIntent, action: 'search', query: 'Lunch' })
+    await result
+    expect(call).toHaveBeenCalledWith('search_restaurants', expect.objectContaining({ query: 'Lunch' }))
+  })
+
   it('uses one model call and one search and returns the dish ID from the tool', async () => {
     const intent: Intent = { ...dosaIntent, min_rating: 4, spice: 3, max_eta: 30 }
     const { result, call, complete } = mockTurn(fixtures.ChatTurn.text, intent)

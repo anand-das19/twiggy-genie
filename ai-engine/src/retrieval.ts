@@ -3,6 +3,7 @@ import type { Intent } from './intent.js'
 import type { Model, ModelResponse } from './model.js'
 import type { Payloads } from './ports.js'
 import { buildIntentPrompt } from './prompt.js'
+import { searchIntent } from './search-intent.js'
 
 type Matches = Payloads['SearchResult']['matches']
 export type SavedRestrictions = Pick<Payloads['Profile'], 'diet' | 'allergens' | 'budget_inr'>
@@ -95,7 +96,9 @@ export async function runIntentTurn(
     responseSchema: intentSchema,
     ...(input.signal ? { signal: input.signal } : {}),
   })
-  const intent = parseIntent(value)
+  const parsed = parseIntent(value)
+  const normalized = searchIntent(parsed, input.text)
+  const intent = ['search', 'add', 'swap'].includes(parsed.action) ? normalized.intent : parsed
   const { constraints, diet, allergens, savedDiet } = mergeRestrictions(intent, input.profile, input.cart?.constraints)
   const result = { intent, usage, constraints }
   const { action, quantity, selected_item: position } = intent
@@ -105,6 +108,9 @@ export async function runIntentTurn(
   }
   if (intent.diet === 'nonveg' && dietRank[savedDiet] > 0) {
     return { ...result, kind: 'refusal', message: 'Your current diet excludes nonvegetarian dishes.' }
+  }
+  if (normalized.requiresSpiceQuestion) {
+    return { ...result, kind: 'question', message: 'What minimum spice level from 1 to 5 do you require?' }
   }
 
   let selected: Payloads['Dish'] | undefined
@@ -123,7 +129,7 @@ export async function runIntentTurn(
   }
 
   const query = selected?.name ?? intent.query
-  if (query === null && !(action === 'search' && hasSearchFilter(intent))) {
+  if (query === null && !(action === 'search' && (hasSearchFilter(intent) || normalized.spicePreference))) {
     return {
       ...result,
       kind: 'question',
@@ -157,6 +163,10 @@ export async function runIntentTurn(
     const [first] = dishes
     return first ? [{ ...match, eta_minutes: first.eta_minutes, dishes }] : []
   })
+  if (normalized.spicePreference && /\b(spicy|hot)\b/i.test(input.text)) {
+    for (const match of eligible) match.dishes.sort((a, b) => b.spice_level - a.spice_level)
+    eligible.sort((a, b) => b.dishes[0].spice_level - a.dishes[0].spice_level)
+  }
   const [firstDish, secondDish] = eligible.flatMap((match) => match.dishes)
   if (!firstDish) {
     return { ...result, kind: 'question', message: 'No dish meets your request and current limits. What other dish do you want?' }
