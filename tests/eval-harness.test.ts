@@ -266,3 +266,33 @@ test("a stored order before approval fails the case and stops confirmation", asy
   assert.match(readFileSync(report.records_path, "utf8"), /"persisted_order_before_confirmation"/);
   assert.equal(database.end.mock.callCount(), 1);
 });
+
+test("cases 8 and 22 select a returned dish before confirmation", async () => {
+  for (const id of [8, 22]) {
+    const actions: string[] = [];
+    let initial = true;
+    const report = await runEvaluation({
+      ids: [id], mode: "fixture", archivePath, evalTokenKey: evalKey,
+      baseUrl, outPath: join(tempDir, `selection-${id}.json`),
+      fetchImpl: async (url, init) => {
+        if (String(url).endsWith("/api/chat/turn")) {
+          const body = JSON.parse(String(init?.body));
+          actions.push(body.action);
+          if (initial) {
+            initial = false;
+            return Response.json({ ...fixtures.ChatResult, mode: "fixture", kind: "question",
+              order: null, preview: null, cart: null, trace: [],
+              matches: fixtures.SearchResult.matches });
+          }
+          if (body.action === "message") {
+            assert.equal(body.text, "Add option 1, quantity 2, to my cart.");
+          }
+        }
+        return fetch(url, init);
+      },
+    });
+    assert.deepEqual(actions, ["message", "message", "confirm"]);
+    assert.equal(report.passed_cases, 1);
+    assert.match(readFileSync(report.records_path, "utf8"), /explicit_dish_selection_turn/);
+  }
+});

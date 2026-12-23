@@ -2,6 +2,8 @@
 
 ## Release gate
 
+The verified application release is cee2917bf085cbdb326dea7926076158c517bbce on main at https://github.com/anand-das19/twiggy-genie. Render service srv-dclr7e29lscs73cqljf0 serves https://twiggy-genie-ldmy.onrender.com and https://twiggy-genie-ldmy.onrender.com/mcp. Automatic deployment is off. See reports/deployment.md for measured results and the current deployment ID.
+
 Confirm the D1 and D3 handoffs. Check that the public GitHub branch contains their verified changes, D2 and D4, the D5 assembly, and the root lockfile. Record the exact release SHA. Use the repository created after the Round 2 brief unlock. Keep the private brief, dataset archive, and credentials outside the repository.
 
 ## Account checks
@@ -16,7 +18,7 @@ Confirm the D1 and D3 handoffs. Check that the public GitHub branch contains the
 
 The entrant supplied dashboard screenshots dated 23 December 2026. Render shows Hobby, no payment card, zero of 750 instance hours used, zero of 5 GB bandwidth used, zero of 500 pipeline minutes used, and three of 25 service slots used. Select the Free instance when creating the web service.
 
-Neon shows the twiggy-genie project in Singapore with one branch. Reported use is 0.04 CU-hours, 0.03 GB storage, and zero network transfer. The current published Free allowances are 100 CU-hours per project per month, 1 GB storage per project, and 5 GB public transfer per project. Confirm the account Free plan and the exact target branch name before migration. The screenshot does not show these fields.
+Neon shows the twiggy-genie project in Singapore with one branch. Reported use is 0.04 CU-hours, 0.03 GB storage, and zero network transfer. The current published Free allowances are 100 CU-hours per project per month, 1 GB storage per project, and 5 GB public transfer per project. The later dashboard check confirmed Free and the default production branch, br-fragrant-union-bi00iq20, in project muddy-sea-63495978. The database migrations and authorized seed passed in the prior session.
 
 Groq shows openai/gpt-oss-20b limits of 10 RPM, 100 RPD, 8,000 TPM, and 200,000 TPD. No custom project limit is configured. Check current daily use before evaluation. These screenshots show limits and historical use at capture time.
 
@@ -44,16 +46,18 @@ Create one Node web service from the verified public GitHub repository. Select t
 | Health check | `/readyz` |
 | Node version | `24.18.0` |
 | `NODE_ENV` | `production` |
-| `PUBLIC_ORIGIN` | Assigned Render HTTPS origin without a trailing slash |
+| `PUBLIC_ORIGIN` | `https://twiggy-genie-ldmy.onrender.com` |
 | `DATABASE_URL` | Neon runtime connection string with certificate verification |
 | `AI_MODE` | `live` |
 | `GROQ_MODEL` | `openai/gpt-oss-20b` |
 | `GROQ_API_KEY` | Approved Groq secret |
 | `AI_RPM`, `AI_DAILY_LIMIT`, `AI_EVAL_RESERVE` | At most `3`, `85`, and `45`. Reduce values to fit the confirmed account limits. |
-| `EVAL_ENABLED` | `false` by default. Enable only for the approved evaluation window. |
+| `EVAL_ENABLED` | `false`. The approved 25-case evaluation window is closed. |
 | `EVAL_TOKEN_KEY` | Deployment evaluation secret for the approved evaluation window |
 
 Use the port assigned by Render. Keep the evaluation database URL in the runner process. Keep the ZIP on the local machine.
+
+Changing an environment variable through the API requires deployment before the running process uses it. After Render assigns a suffixed hostname, set PUBLIC_ORIGIN to that assigned origin and deploy before browser verification. The verified service uses Singapore and the Free instance. No disk or paid pre-deploy command is configured. Database setup ran from the local authorized archive.
 
 ## Verification
 

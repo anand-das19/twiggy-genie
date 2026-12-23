@@ -375,6 +375,32 @@ export async function runEvaluation(options: EvalRunOptions = {}): Promise<EvalS
         inputTokens += finalResult.usage.input_tokens;
         outputTokens += finalResult.usage.output_tokens;
 
+        // These approved scenarios need an explicit user choice among returned dishes.
+        if ([8, 22].includes(testCase.id) && finalResult.kind === "question"
+            && finalResult.matches.some((match) => match.dishes.length > 0)) {
+          if (finalResult.order !== null || finalResult.trace.some((entry) => entry.tool === "place_order" && entry.outcome === "ok")) {
+            throw new Error("An order was created before dish selection and confirmation.");
+          }
+          if (dbPool) {
+            const initial = await dbPool.query("SELECT 1 FROM orders WHERE user_id = $1 LIMIT 1", [evalUserId]);
+            if (initial.rows.length) throw new Error("A persisted order exists before dish selection and confirmation.");
+          }
+          if (pacingDelayMs > 0) await sleep(pacingDelayMs);
+          const selection = await postJson<ChatResultPayload>(fetchFn, `${baseUrl}/api/chat/turn`, bearer, {
+            turn_id: randomUUID(),
+            chat_id: finalResult.chat_id,
+            action: "message",
+            text: "Add option 1, quantity 2, to my cart.",
+          });
+          if (selection.status !== 200) throw new Error(`Dish selection failed (${selection.status}).`);
+          if (selection.data.mode !== mode) throw new Error("Dish selection returned a different evaluation mode.");
+          finalResult = selection.data;
+          toolCalls += finalResult.trace.length;
+          inputTokens += finalResult.usage.input_tokens;
+          outputTokens += finalResult.usage.output_tokens;
+          assertions.push("explicit_dish_selection_turn");
+        }
+
         // Pre-confirmation check: no order may exist after the initial natural-language turn.
         if (finalResult.order !== null ||
             finalResult.trace.some((entry) => entry.tool === "place_order" && entry.outcome === "ok")) {
