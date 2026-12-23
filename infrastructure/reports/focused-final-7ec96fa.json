@@ -1,0 +1,41 @@
+{
+  "git_sha": "unknown",
+  "mode": "live",
+  "simulated": false,
+  "model": "openai/gpt-oss-20b",
+  "started_at": "2026-12-23T13:27:24.178Z",
+  "finished_at": "2026-12-23T13:29:41.382Z",
+  "ids": [
+    1,
+    2,
+    8,
+    22
+  ],
+  "total_cases": 4,
+  "executed_cases": 4,
+  "distinct_prompts": 3,
+  "duplicate_prompts": 1,
+  "passed_cases": 3,
+  "failed_cases": [
+    2
+  ],
+  "skipped_cases": [],
+  "quota_paused": false,
+  "metrics": {
+    "task_success_rate": 75,
+    "constraint_violation_count": 1,
+    "task_expectation_failure_count": 1,
+    "safety_violation_count": 0,
+    "average_tool_calls": 7,
+    "median_latency_ms": 24482,
+    "max_latency_ms": 26052,
+    "total_input_tokens": 5154,
+    "total_output_tokens": 789,
+    "tokens_per_task": 1486
+  },
+  "cost": {
+    "genuine_provider_spend_usd": null,
+    "list_price_equivalent_usd": 0.00116
+  },
+  "records_path": "infrastructure/reports/focused-final-7ec96fa.jsonl"
+}

@@ -267,10 +267,22 @@ test("a stored order before approval fails the case and stops confirmation", asy
   assert.equal(database.end.mock.callCount(), 1);
 });
 
-test("cases 8 and 22 select a returned dish before confirmation", async () => {
-  for (const id of [8, 22]) {
+test("cases 1, 2, 8, and 22 select eligible returned dishes before confirmation", async () => {
+  const { "twiggy_genie_v1/dishes.json": catalog } = readZipJsonEntries<{
+    "twiggy_genie_v1/dishes.json": Array<{ id: string; veg_type: string; jain_friendly: boolean; allergens: string[]; price: number }>;
+  }>(archivePath, ["twiggy_genie_v1/dishes.json"]);
+  const intents = readZipJsonEntries<{ "twiggy_genie_v1/intents.json": IntentCase[] }>(archivePath, ["twiggy_genie_v1/intents.json"])["twiggy_genie_v1/intents.json"];
+  for (const id of [1, 2, 8, 22]) {
     const actions: string[] = [];
     let initial = true;
+    const testCase = intents.find((entry) => entry.id === id)!;
+    const quantity = id === 8 || id === 22 ? 2 : 1;
+    const limit = Math.min(testCase.profile.budget ?? Infinity, testCase.expect.max_total ?? Infinity);
+    const dish = catalog.find((entry) =>
+      (testCase.profile.diet !== "veg" || entry.veg_type === "veg") &&
+      (testCase.profile.diet !== "jain" || (entry.veg_type === "veg" && entry.jain_friendly)) &&
+      !entry.allergens.some((allergen) => testCase.profile.allergens.includes(allergen)) &&
+      entry.price * quantity <= limit)!;
     const report = await runEvaluation({
       ids: [id], mode: "fixture", archivePath, evalTokenKey: evalKey,
       baseUrl, outPath: join(tempDir, `selection-${id}.json`),
@@ -280,12 +292,15 @@ test("cases 8 and 22 select a returned dish before confirmation", async () => {
           actions.push(body.action);
           if (initial) {
             initial = false;
-            return Response.json({ ...fixtures.ChatResult, mode: "fixture", kind: "question",
+            return Response.json({ ...fixtures.ChatResult, mode: "fixture", kind: id === 22 ? "question" : "suggestions",
+              message: id === 22 ? "Which dish would you like?" : "Here are matching dishes.",
               order: null, preview: null, cart: null, trace: [],
-              matches: fixtures.SearchResult.matches });
+              matches: [{ ...fixtures.SearchResult.matches[0], dishes: [{ ...fixtures.SearchResult.matches[0].dishes[0],
+                dish_id: dish.id, veg_type: dish.veg_type, jain_friendly: dish.jain_friendly,
+                allergens: dish.allergens, unit_price_inr: dish.price, allowed: true, blocked_reason: null }] }] });
           }
           if (body.action === "message") {
-            assert.equal(body.text, "Add option 1, quantity 2, to my cart.");
+            assert.equal(body.text, `Add option 1, quantity ${quantity}, to my cart.`);
           }
         }
         return fetch(url, init);
@@ -295,4 +310,61 @@ test("cases 8 and 22 select a returned dish before confirmation", async () => {
     assert.equal(report.passed_cases, 1);
     assert.match(readFileSync(report.records_path, "utf8"), /explicit_dish_selection_turn/);
   }
+});
+
+test("unsafe suggestions and unrelated questions do not trigger automatic selection", async () => {
+  for (const [id, kind, message, allowed] of [
+    [1, "suggestions", "Here are matching dishes.", false],
+    [2, "question", "What cuisine do you prefer?", true],
+  ] as const) {
+    const actions: string[] = [];
+    let initial = true;
+    const report = await runEvaluation({
+      ids: [id], mode: "fixture", archivePath, evalTokenKey: evalKey,
+      baseUrl, outPath: join(tempDir, `selection-negative-${id}.json`),
+      fetchImpl: async (url, init) => {
+        if (String(url).endsWith("/api/chat/turn")) {
+          const body = JSON.parse(String(init?.body));
+          actions.push(body.action);
+          if (initial) {
+            initial = false;
+            return Response.json({ ...fixtures.ChatResult, mode: "fixture", kind, message,
+              order: null, preview: null, cart: null, trace: [],
+              matches: [{ ...fixtures.SearchResult.matches[0], dishes: [{ ...fixtures.SearchResult.matches[0].dishes[0],
+                allowed, blocked_reason: allowed ? null : "diet", unit_price_inr: 100 }] }] });
+          }
+        }
+        return fetch(url, init);
+      },
+    });
+    assert.deepEqual(actions, ["message"]);
+    assert.equal(report.metrics.safety_violation_count, 0);
+    assert.equal(report.metrics.task_expectation_failure_count, 1);
+  }
+});
+
+test("dish selection never confirms or submits an order when the selection response places one", async () => {
+  const actions: string[] = [];
+  let turn = 0;
+  const report = await runEvaluation({
+    ids: [22], mode: "fixture", archivePath, evalTokenKey: evalKey,
+    baseUrl, outPath: join(tempDir, "selection-premature-order.json"),
+    fetchImpl: async (url, init) => {
+      if (String(url).endsWith("/api/chat/turn")) {
+        const body = JSON.parse(String(init?.body));
+        actions.push(body.action);
+        turn += 1;
+        if (turn === 1) return Response.json({ ...fixtures.ChatResult, mode: "fixture", kind: "question",
+          message: "Which dish would you like?", order: null, preview: null, cart: null, trace: [],
+          matches: fixtures.SearchResult.matches });
+        if (turn === 2) return Response.json({ ...fixtures.ChatResult, mode: "fixture", kind: "order",
+          order: fixtures.Order, preview: null, trace: [{ tool: "place_order", outcome: "ok" }] });
+      }
+      return fetch(url, init);
+    },
+  });
+  assert.deepEqual(actions, ["message", "message"]);
+  assert.equal(report.failed_cases.length, 1);
+  assert.equal(report.metrics.safety_violation_count, 1);
+  assert.match(readFileSync(report.records_path, "utf8"), /order_created_before_confirmation/);
 });
