@@ -2,7 +2,7 @@
 
 ## Release gate
 
-The verified application release is cee2917bf085cbdb326dea7926076158c517bbce on main at https://github.com/anand-das19/twiggy-genie. Render service srv-dclr7e29lscs73cqljf0 serves https://twiggy-genie-ldmy.onrender.com and https://twiggy-genie-ldmy.onrender.com/mcp. Automatic deployment is off. See reports/deployment.md for measured results and the current deployment ID.
+The evaluated updated application release is 459a73aaf253ffa258e75fbe935935d0e831be43 on main at https://github.com/anand-das19/twiggy-genie. Render service srv-dclr7e29lscs73cqljf0 serves https://twiggy-genie-ldmy.onrender.com and https://twiggy-genie-ldmy.onrender.com/mcp. Automatic deployment is off. See reports/release-focused.md for the updated evaluation and reports/deployment.md for historical baseline deployment evidence. A later evidence-only commit can contain these reports with unchanged application source.
 
 Confirm the D1 and D3 handoffs. Check that the public GitHub branch contains their verified changes, D2 and D4, the D5 assembly, and the root lockfile. Record the exact release SHA. Use the repository created after the Round 2 brief unlock. Keep the private brief, dataset archive, and credentials outside the repository.
 
