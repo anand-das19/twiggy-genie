@@ -1,0 +1,105 @@
+.genie {
+  max-width: 48rem;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  justify-content: space-between;
+}
+
+.header h1 {
+  flex: 1 1 auto;
+}
+
+.connection, .notice {
+  padding: 16px;
+  border: 1px solid #e8d9c6;
+  border-radius: 12px;
+  background: #f8eee0;
+}
+
+.connection {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.connection button + button {
+  margin-inline-start: 8px;
+}
+
+.log {
+  display: grid;
+  gap: 16px;
+  margin-block: 18px;
+}
+
+.log:empty {
+  display: none;
+}
+
+.exchange {
+  display: grid;
+  gap: 8px;
+}
+
+.userMessage, .reply {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: min(100%, 38rem);
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 14px;
+}
+
+.userMessage {
+  display: grid;
+  justify-self: end;
+  gap: 4px;
+  background: #f3e2d7;
+  white-space: pre-wrap;
+}
+
+.reply {
+  justify-self: start;
+  border: 1px solid #e8d9c6;
+  background: #fff;
+}
+
+.reply h2 {
+  font-size: 1.4rem;
+}
+
+.reply p:last-child, .connection p:last-child {
+  margin-bottom: 0;
+}
+
+.detailList, .matches {
+  margin-block: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.detailList li {
+  display: flex;
+  align-items: start;
+  gap: 8px 14px;
+  justify-content: space-between;
+}
+
+.detailList strong {
+  white-space: nowrap;
+}
+
+.matches > li {
+  padding-block: 10px;
+  border-top: 1px solid #e8d9c6;
+}
+
+.matches p {
+  margin-block: 4px;
+}
