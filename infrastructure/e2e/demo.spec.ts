@@ -36,38 +36,58 @@ test("D2 reads the seeded catalog and persists a manual order", async ({ request
   expect((await request.get(`/api/orders/${order_id}`)).status()).toBe(404);
 });
 
-test("D4 serves all eight tools over real MCP HTTP", async ({ request }) => {
-  await signup(request);
-  const token = await request.post("/api/auth/mcp-token");
-  expect(token.status()).toBe(201);
-  const { access_token } = await token.json();
-  const client = new Client({ name: "twiggy-step3", version: "1.0.0" });
-  try {
-    await client.connect(new StreamableHTTPClientTransport(new URL("http://127.0.0.1:8090/mcp"), {
-      requestInit: { headers: { Authorization: `Bearer ${access_token}` } },
-    }));
-    expect((await client.listTools()).tools.map((tool) => tool.name).sort())
-      .toEqual(mcp.tools.map((tool) => tool.name).sort());
-    async function call(name: string, args: Record<string, unknown>) {
-      const result = await client.callTool({ name, arguments: args });
-      expect(result.isError, name).toBeFalsy();
-      return result.structuredContent as Record<string, unknown> | undefined;
+for (const scope of ["commerce", "eval"] as const) {
+  test(`D4 serves all eight tools over real MCP HTTP with a ${scope} token`, async ({ request }) => {
+    if (scope === "commerce") await signup(request);
+    const issued = scope === "eval"
+      ? await request.post("/api/eval/token", { data: fixtures.EvalTokenRequest })
+      : await request.post("/api/auth/mcp-token");
+    expect(issued.status()).toBe(201);
+    const response = await issued.json();
+    const token = scope === "eval" ? response.token : response.access_token;
+    const client = new Client({ name: "twiggy-step3", version: "1.0.0" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL("http://127.0.0.1:8090/mcp"), {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      }));
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort())
+        .toEqual(mcp.tools.map((tool) => tool.name).sort());
+      async function call(name: string, args: Record<string, unknown>) {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError, name).toBeFalsy();
+        return result.structuredContent as Record<string, unknown> | undefined;
+      }
+      await call("search_restaurants", fixtures.Search);
+      await call("get_menu", fixtures.MenuInput);
+      const blocked = await client.callTool({ name: "add_to_cart", arguments: { dish_id: "D0010", quantity: 1 } });
+      expect(blocked.isError).toBe(true);
+      expect(blocked.content).toEqual(expect.arrayContaining([expect.objectContaining({
+        text: expect.stringContaining("ALLERGEN_BLOCKED"),
+      })]));
+      await call("add_to_cart", item);
+      await call("view_cart", {});
+      const unconfirmed = await client.callTool({ name: "place_order", arguments: { confirmation_id: randomUUID() } });
+      expect(unconfirmed.isError).toBe(true);
+      const preview = await call("preview_order", {});
+      expect(typeof preview?.confirmation_id).toBe("string");
+      const order = await call("place_order", { confirmation_id: preview?.confirmation_id });
+      expect(typeof order?.order_id).toBe("string");
+      const ref = { order_id: order?.order_id };
+      await call("track_order", ref);
+      if (scope === "eval") {
+        const second = await request.post("/api/eval/token", { data: fixtures.EvalTokenRequest });
+        expect(second.status()).toBe(201);
+        const foreign = await request.get(`/api/orders/${ref.order_id}`, {
+          headers: { Authorization: `Bearer ${(await second.json()).token}` },
+        });
+        expect(foreign.status()).toBe(404);
+      }
+      await call("cancel_order", ref);
+    } finally {
+      await client.close();
     }
-    await call("search_restaurants", fixtures.Search);
-    await call("get_menu", fixtures.MenuInput);
-    await call("add_to_cart", item);
-    await call("view_cart", {});
-    const preview = await call("preview_order", {});
-    expect(typeof preview?.confirmation_id).toBe("string");
-    const order = await call("place_order", { confirmation_id: preview?.confirmation_id });
-    expect(typeof order?.order_id).toBe("string");
-    const ref = { order_id: order?.order_id };
-    await call("track_order", ref);
-    await call("cancel_order", ref);
-  } finally {
-    await client.close();
-  }
-});
+  });
+}
 
 test("D3 uses the stored cart and requires approval before placing an order", async ({ request }) => {
   const userId = await signup(request);

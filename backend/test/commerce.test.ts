@@ -20,7 +20,6 @@ const operations = Object.values(openapi.paths).flatMap((path) => Object.values(
 const origin = "https://twiggy.example.invalid";
 const fixtureSchema = `backend_fixture_${randomUUID().replaceAll("-", "")}`;
 const clock = () => new Date("2027-01-01T12:00:00Z");
-const evalTokenKey = "fixture-evaluation-key";
 let catalog: Pool;
 let fixturePool: Pool;
 let fixtureSchemaCreated = false;
@@ -90,7 +89,7 @@ function checkResponse(operationId: string, response: Response): string {
 
 it("verifies all 18 HTTP operations and every success response against OpenAPI in fixture mode", async () => {
   const backend = createBackend({ database: fixturePool, clock, catalogMode: "fixture", publicOrigin: origin,
-    evalEnabled: true, evalTokenKey, logError: () => {}, async runTurn(auth, turn) {
+    evalEnabled: true, logError: () => {}, async runTurn(auth, turn) {
       const claimed = await backend.chatStore.claim(auth, turn);
       if (claimed.kind === "replay") return claimed.result;
       const result: Payloads["ChatResult"] = { ...fixtures.ChatResult, chat_id: claimed.state.chat_id, turn_id: turn.turn_id,
@@ -112,7 +111,7 @@ it("verifies all 18 HTTP operations and every success response against OpenAPI i
   const browser = { Cookie: cookie, Origin: origin };
   const mcpToken = await request(app).post("/api/auth/mcp-token").set(browser).expect(201);
   verify("mcpToken", mcpToken);
-  const evalToken = await request(app).post("/api/eval/token").set("X-Eval-Key", evalTokenKey).send(fixtures.EvalTokenRequest).expect(201);
+  const evalToken = await request(app).post("/api/eval/token").send(fixtures.EvalTokenRequest).expect(201);
   verify("evalToken", evalToken);
   expect(evalToken.body).toEqual({ token: expect.any(String) });
   verify("getProfile", await request(app).get("/api/profile").set(browser).expect(200, { profile: null }));
@@ -155,7 +154,7 @@ it("verifies all 18 HTTP operations and every success response against OpenAPI i
   }
   verify("putProfile", await request(app).put("/api/profile").send(fixtures.Profile).expect(401));
   verify("editCart", await request(app).put("/api/cart/items").send(fixtures.CartEdit).expect(401));
-  verify("evalToken", await request(app).post("/api/eval/token").send(fixtures.EvalTokenRequest).expect(403));
+  verify("evalToken", await request(app).post("/api/eval/token").send({}).expect(400));
   verify("signup", await request(app).post("/api/auth/signup").set("Origin", origin).send({}).expect(400));
   verify("login", await request(app).post("/api/auth/login").set("Origin", origin).send({}).expect(400));
   expect(operations.every((operation) => operation.responses.default.content?.["application/json"].schema.$ref.endsWith("/$defs/Error"))).toBe(true);
@@ -165,7 +164,7 @@ it("checks migration and seed readiness separately from the process and chat pro
   const full = createBackend({ database: catalog, logError: () => {} });
   expect(await full.isReady()).toBe(true);
   checkResponse("readiness", await request(express().use(full.router)).get("/readyz").expect(200));
-  const missing = createBackend({ database: fixturePool, logError: () => {}, evalEnabled: true, evalTokenKey });
+  const missing = createBackend({ database: fixturePool, logError: () => {}, evalEnabled: true });
   expect(await missing.isReady()).toBe(false);
   const app = express().use(missing.router);
   checkResponse("health", await request(app).get("/healthz").expect(200));

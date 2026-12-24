@@ -30,7 +30,7 @@ export default defineConfig({
       env: {
         PORT: "8090", DATABASE_URL: databaseUrl, PUBLIC_ORIGIN: proxy ? proxyOrigin : origin,
         NODE_ENV: "test", AI_MODE: process.env.D5_LIVE_SMOKE === "1" ? "live" : "fixture",
-        EVAL_ENABLED: "false",
+        EVAL_ENABLED: "true",
       },
     },
     ...(proxy ? [{

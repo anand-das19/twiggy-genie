@@ -118,7 +118,6 @@ export interface EvalRunOptions {
   resume?: boolean;
   baseUrl?: string;
   archivePath?: string;
-  evalTokenKey?: string;
   evalDatabaseUrl?: string;
   model?: string;
   rpm?: number;
@@ -290,7 +289,6 @@ export async function runEvaluation(options: EvalRunOptions = {}): Promise<EvalS
   const archivePath = options.archivePath ?? defaultArchive;
   const outPath = options.outPath ?? resolve(repoRoot, `infrastructure/reports/${mode}.json`);
   const jsonlPath = outPath.endsWith(".json") ? `${outPath.slice(0, -5)}.jsonl` : `${outPath}.jsonl`;
-  const evalTokenKey = options.evalTokenKey ?? process.env.EVAL_TOKEN_KEY ?? "";
   const evalDatabaseUrl = options.evalDatabaseUrl ?? process.env.EVAL_DATABASE_URL ?? "";
   const model = options.model ?? process.env.GROQ_MODEL ?? "openai/gpt-oss-20b";
   const rpm = options.rpm ?? Number(process.env.AI_RPM ?? "3");
@@ -298,10 +296,6 @@ export async function runEvaluation(options: EvalRunOptions = {}): Promise<EvalS
   const evalReserve = options.evalReserve ?? Number(process.env.AI_EVAL_RESERVE ?? "45");
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolveSleep) => setTimeout(resolveSleep, ms)));
-
-  if (!evalTokenKey) {
-    throw new Error("Set EVAL_TOKEN_KEY before running evaluation.");
-  }
 
   const zipData = readZipJsonEntries<{
     "twiggy_genie_v1/intents.json": IntentCase[];
@@ -374,7 +368,7 @@ export async function runEvaluation(options: EvalRunOptions = {}): Promise<EvalS
         const tokenResponse = await postJson<{ token?: string; error?: { code: string; message: string } }>(
           fetchFn,
           `${baseUrl}/api/eval/token`,
-          { "X-Eval-Key": evalTokenKey },
+          {},
           testCase.profile,
         );
         if (tokenResponse.status !== 201 || !tokenResponse.data.token) {

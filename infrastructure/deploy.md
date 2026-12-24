@@ -2,7 +2,7 @@
 
 ## Release gate
 
-The evaluated updated application release is 459a73aaf253ffa258e75fbe935935d0e831be43 on main at https://github.com/anand-das19/twiggy-genie. Render service srv-dclr7e29lscs73cqljf0 serves https://twiggy-genie-ldmy.onrender.com and https://twiggy-genie-ldmy.onrender.com/mcp. Automatic deployment is off. See reports/release-focused.md for the updated evaluation and reports/deployment.md for historical baseline deployment evidence. A later evidence-only commit can contain these reports with unchanged application source.
+The previous focused live evaluation used application release 459a73aaf253ffa258e75fbe935935d0e831be43. The contract 0.2.1 submission release is on main at https://github.com/anand-das19/twiggy-genie. Render service srv-dclr7e29lscs73cqljf0 serves https://twiggy-genie-ldmy.onrender.com and https://twiggy-genie-ldmy.onrender.com/mcp. Automatic deployment is off. See reports/release-focused.md for the updated evaluation and reports/deployment.md for historical baseline deployment evidence. A later evidence-only commit can contain these reports with unchanged application source.
 
 Confirm the D1 and D3 handoffs. Check that the public GitHub branch contains their verified changes, D2 and D4, the D5 assembly, and the root lockfile. Record the exact release SHA. Use the repository created after the Round 2 brief unlock. Keep the private brief, dataset archive, and credentials outside the repository.
 
@@ -52,8 +52,7 @@ Create one Node web service from the verified public GitHub repository. Select t
 | `GROQ_MODEL` | `openai/gpt-oss-20b` |
 | `GROQ_API_KEY` | Approved Groq secret |
 | `AI_RPM`, `AI_DAILY_LIMIT`, `AI_EVAL_RESERVE` | At most `3`, `85`, and `45`. Reduce values to fit the confirmed account limits. |
-| `EVAL_ENABLED` | `false`. The approved 25-case evaluation window is closed. |
-| `EVAL_TOKEN_KEY` | Deployment evaluation secret for the approved evaluation window |
+| `EVAL_ENABLED` | `false` outside an approved judging window. `true` during the owner-approved judging window. |
 
 Use the port assigned by Render. Keep the evaluation database URL in the runner process. Keep the ZIP on the local machine.
 
@@ -65,7 +64,7 @@ Measure time to the first successful `/readyz` response after idle. Record the d
 
 Give D4 the public origin and `<origin>/mcp`. In the web app, sign up with a test account, save a profile, open Genie chat, and use MCP connection to generate a bearer token. Enter the token in a real external MCP client. Verify discovery, preview, placement, tracking, and isolation. Record the client, tool results, and status without recording the token.
 
-After D3 confirms the available quota, set the runner's `EVAL_BASE_URL`, `EVAL_DATABASE_URL`, and `EVAL_TOKEN_KEY` for the approved evaluation target. Run at least 25 live cases. Keep the same report path when resuming. Record the deployed SHA with `GITHUB_SHA`.
+After D3 confirms the available quota, set the runner's `EVAL_BASE_URL` and `EVAL_DATABASE_URL` for the approved evaluation target. Run at least 25 live cases. Keep the same report path when resuming. Record the deployed SHA with `GITHUB_SHA`.
 
 ```sh
 npm run eval -- --ids 1-25 --mode live --out infrastructure/reports/live.json
@@ -73,6 +72,12 @@ npm run eval -- --ids 1-25 --mode live --out infrastructure/reports/live.json --
 ```
 
 Check mode and persisted outcomes before reporting the results. Record success rate, constraint violations, average tool calls, latency, and token use and cost. Use billing evidence for actual provider spend. Keep fixture and degraded results separate. Disable evaluation token issue after the approved window.
+
+## Organizer access on contract 0.2.1
+
+Deploy the reviewed release with `EVAL_ENABLED=false`. Verify readiness and confirm that a token request returns HTTP 404. For the approved judging window, set `EVAL_ENABLED=true` and apply the change on the same Render service. Remove the obsolete issuance key when the new release is active. Keep the runner database URL outside Render.
+
+Send a flat profile without an issuance header. Verify HTTP 201 and pass the returned token to an independent MCP client. Check discovery, profile ownership, preview, placement after confirmation, and order readback on a disposable account. Record results without recording the bearer token. At the end of judging, set `EVAL_ENABLED=false` on Render and apply the change to the current release. Verify readiness and HTTP 404 for a valid flat profile. Allow issued tokens to expire within 30 minutes or revoke them through the approved database procedure. The public issuance limit is shared per process and resets on restart.
 
 ## Rollback
 

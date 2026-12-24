@@ -11,7 +11,6 @@ import { checkContracts } from "../infrastructure/scripts/check-contracts.ts";
 import { parseCliArgs, parseIdsSpec, runEvaluation, type IntentCase } from "../infrastructure/eval/run.ts";
 import { readZipJsonEntries } from "../infrastructure/eval/zip.ts";
 
-const evalKey = "test-eval-key";
 const archivePath = resolve(import.meta.dirname, "..",
   process.env.DATA_ARCHIVE ?? "datasets/provided/1797832421911-twiggy_genie_v1.zip");
 
@@ -33,10 +32,7 @@ before(async () => {
   const orders = new Map<string, object>();
 
   app.post("/api/eval/token", (req, res) => {
-    if (req.get("X-Eval-Key") !== evalKey) {
-      res.status(403).json(fixtures.Error);
-      return;
-    }
+    assert.equal(req.get("X-Eval-Key"), undefined);
     assert.ok(req.body.city && req.body.diet && Array.isArray(req.body.allergens));
     assert.equal(req.body.profile, undefined);
     const token = randomUUID().replaceAll("-", "") + "eval";
@@ -143,7 +139,7 @@ after(async () => {
 
 test("checkContracts validates schemas, fixtures, OpenAPI, and 8 MCP tools", () => {
   const summary = checkContracts();
-  assert.equal(summary.version, "0.2.0");
+  assert.equal(summary.version, "0.2.1");
   assert.equal(summary.fixturesCount, 22);
   assert.equal(summary.mcpToolsCount, 8);
 });
@@ -170,7 +166,6 @@ test("runEvaluation runs cases 1-25 against mock server, supports resume, and co
     outPath,
     baseUrl,
     archivePath,
-    evalTokenKey: evalKey,
     limit: 5,
   });
   assert.equal(firstReport.executed_cases, 5);
@@ -184,7 +179,6 @@ test("runEvaluation runs cases 1-25 against mock server, supports resume, and co
     outPath,
     baseUrl,
     archivePath,
-    evalTokenKey: evalKey,
     resume: true,
   });
   assert.equal(resumed.total_cases, 25);
@@ -211,7 +205,6 @@ test("runEvaluation enforces live quota pacing and reserve pause", async () => {
     outPath,
     baseUrl,
     archivePath,
-    evalTokenKey: evalKey,
     rpm: 3,
     dailyLimit: 85,
     evalReserve: 2,
@@ -231,7 +224,6 @@ test("runEvaluation enforces live quota pacing and reserve pause", async () => {
     outPath,
     baseUrl,
     archivePath,
-    evalTokenKey: evalKey,
     evalReserve: 2,
     resume: true,
   });
@@ -253,7 +245,6 @@ test("a stored order before approval fails the case and stops confirmation", asy
     ids: [1],
     outPath: join(tempDir, "stored-order.json"),
     archivePath,
-    evalTokenKey: evalKey,
     database,
     fetchImpl: (url, init) => {
       if (String(init?.body).includes('"action":"confirm"')) confirmCalls.push(init?.body);
@@ -284,7 +275,7 @@ test("cases 1, 2, 8, and 22 select eligible returned dishes before confirmation"
       !entry.allergens.some((allergen) => testCase.profile.allergens.includes(allergen)) &&
       entry.price * quantity <= limit)!;
     const report = await runEvaluation({
-      ids: [id], mode: "fixture", archivePath, evalTokenKey: evalKey,
+      ids: [id], mode: "fixture", archivePath,
       baseUrl, outPath: join(tempDir, `selection-${id}.json`),
       fetchImpl: async (url, init) => {
         if (String(url).endsWith("/api/chat/turn")) {
@@ -320,7 +311,7 @@ test("unsafe suggestions and unrelated questions do not trigger automatic select
     const actions: string[] = [];
     let initial = true;
     const report = await runEvaluation({
-      ids: [id], mode: "fixture", archivePath, evalTokenKey: evalKey,
+      ids: [id], mode: "fixture", archivePath,
       baseUrl, outPath: join(tempDir, `selection-negative-${id}.json`),
       fetchImpl: async (url, init) => {
         if (String(url).endsWith("/api/chat/turn")) {
@@ -347,7 +338,7 @@ test("dish selection never confirms or submits an order when the selection respo
   const actions: string[] = [];
   let turn = 0;
   const report = await runEvaluation({
-    ids: [22], mode: "fixture", archivePath, evalTokenKey: evalKey,
+    ids: [22], mode: "fixture", archivePath,
     baseUrl, outPath: join(tempDir, "selection-premature-order.json"),
     fetchImpl: async (url, init) => {
       if (String(url).endsWith("/api/chat/turn")) {

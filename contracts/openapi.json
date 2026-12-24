@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Twiggy Genie HTTP API",
-    "version": "0.2.0"
+    "version": "0.2.1"
   },
   "servers": [
     {
@@ -253,11 +253,7 @@
             }
           }
         },
-        "security": [
-          {
-            "EvalKey": []
-          }
-        ],
+        "security": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -668,11 +664,6 @@
       "Bearer": {
         "type": "http",
         "scheme": "bearer"
-      },
-      "EvalKey": {
-        "type": "apiKey",
-        "in": "header",
-        "name": "X-Eval-Key"
       }
     }
   }

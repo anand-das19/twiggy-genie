@@ -1,7 +1,7 @@
 import { isUtf8 } from "node:buffer";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import express, { type CookieOptions, type ErrorRequestHandler, type Request, type Response } from "express";
-import { browserSessionMs, createAuth, createRateLimiter, hashToken, type AuthContext, type Credentials } from "./auth.js";
+import { browserSessionMs, createAuth, createRateLimiter, type AuthContext, type Credentials } from "./auth.js";
 import { createCommerce, type CommerceOperation } from "./commerce.js";
 import { ApiError, isApiErrorCode } from "./errors.js";
 import type { AppDependencies } from "./index.js";
@@ -14,7 +14,6 @@ export interface HttpConfig {
   publicOrigin?: string;
   production?: boolean;
   evalEnabled?: boolean;
-  evalTokenKey?: string;
   logError?: (event: { request_id: string; code: string }) => void;
   runTurn?: (auth: AuthContext, turn: Payloads["ChatTurn"]) => Promise<Payloads["ChatResult"]>;
 }
@@ -59,7 +58,6 @@ export function createHttpRouter(dependencies: AppDependencies, configuration: H
     publicOrigin = process.env.PUBLIC_ORIGIN,
     production = process.env.NODE_ENV === "production",
     evalEnabled = process.env.EVAL_ENABLED === "true",
-    evalTokenKey = process.env.EVAL_TOKEN_KEY,
     logError = (event) => console.warn(JSON.stringify(event)),
     runTurn,
   } = configuration;
@@ -70,7 +68,6 @@ export function createHttpRouter(dependencies: AppDependencies, configuration: H
   const limitSignup = createRateLimiter(dependencies.clock, 20);
   const limitLogin = createRateLimiter(dependencies.clock, 60);
   const limitEval = createRateLimiter(dependencies.clock, 60);
-  const evalKeyHash = evalTokenKey ? hashToken(evalTokenKey) : undefined;
   const cookieOptions: CookieOptions = { httpOnly: true, secure: production, sameSite: "lax", path: "/" };
   const parseJson = express.json({
     limit: 16 * 1024,
@@ -149,8 +146,6 @@ export function createHttpRouter(dependencies: AppDependencies, configuration: H
 
   router.post("/api/eval/token", (request, _response, next) => {
     if (!evalEnabled) throw new ApiError("NOT_FOUND");
-    const key = request.get("X-Eval-Key");
-    if (!key || !evalKeyHash || !timingSafeEqual(hashToken(key), evalKeyHash)) throw new ApiError("FORBIDDEN");
     limitEval("issuance");
     next();
   }, parseJson, async (request, response) => {

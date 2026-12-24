@@ -8,7 +8,6 @@ import { createApp, createDatabase, type AppDependencies } from "../src/index.js
 import { getValidator, type SchemaName } from "../src/schemas.js";
 
 const origin = "https://twiggy.example.invalid";
-const evalTokenKey = "fixture-authorization-key";
 const credentials = () => {
   const email = `${randomUUID()}@example.invalid`;
   emails.push(email);
@@ -176,9 +175,7 @@ it("checks browser write origins, sets production cookie flags, and rejects inva
 it("restricts evaluation issuance, creates isolated profiles, and enforces eval scope and expiry", async () => {
   const path = "/api/eval/token";
   expectError(await request(app).post(path).set("Content-Type", "application/json").send("{").expect(404), "NOT_FOUND");
-  app = createApp(dependencies, { evalEnabled: true, evalTokenKey, logError: (event) => logs.push(event) });
-  expectError(await request(app).post(path).send(fixtures.EvalTokenRequest).expect(403), "FORBIDDEN");
-  expectError(await request(app).post(path).set("X-Eval-Key", "wrong").send(fixtures.EvalTokenRequest).expect(403), "FORBIDDEN");
+  app = createApp(dependencies, { evalEnabled: true, logError: (event) => logs.push(event) });
   const auth = createAuth(dependencies);
 
   const defaultProfile = { ...fixtures.Profile, address: "Demo address, Bengaluru" };
@@ -191,10 +188,34 @@ it("restricts evaluation issuance, creates isolated profiles, and enforces eval 
     { input: { city: "Pune", diet: "egg", allergens: [] },
       profile: { city: "Pune", diet: "egg", allergens: [], address: "Demo address, Pune", lat: 18.5204, lng: 73.8567, budget_inr: null } },
   ];
-  const nested = await request(app).post(path).set("X-Eval-Key", evalTokenKey).send({ profile: fixtures.Profile }).expect(400);
-  expectError(nested, "VALIDATION");
+  for (const city of ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"] as const) {
+    for (const diet of ["veg", "jain", "eggetarian", "nonveg"] as const) {
+      const input = { city, diet, allergens: [], budget: 500 };
+      const issued = await request(app).post(path).send(input).expect(201);
+      validResponse(issued, "EvalToken");
+      const { token } = issued.body;
+      const context = await auth.authenticateBearer(token, "eval");
+      expect(evalUsers).not.toContain(context.user_id);
+      evalUsers.push(context.user_id);
+      const response = await request(app).get("/api/profile").set("Authorization", `Bearer ${token}`).expect(200);
+      expect(response.body.profile).toMatchObject({ city, diet, allergens: [], budget_inr: 500,
+        address: `Demo address, ${city}` });
+    }
+  }
+  const invalidProfiles = [
+    { profile: fixtures.Profile },
+    { ...fixtures.EvalTokenRequest, city: "Unknown" },
+    { ...fixtures.EvalTokenRequest, diet: "unknown" },
+    { ...fixtures.EvalTokenRequest, allergens: ["unknown"] },
+    { ...fixtures.EvalTokenRequest, allergens: ["peanut", "peanut"] },
+    { ...fixtures.EvalTokenRequest, budget: 0 },
+    { ...fixtures.EvalTokenRequest, extra: true },
+  ];
+  for (const input of invalidProfiles) {
+    expectError(await request(app).post(path).send(input).expect(400), "VALIDATION");
+  }
   for (const { input, profile } of scenarios) {
-    const issued = await request(app).post(path).set("X-Eval-Key", evalTokenKey).send(input).expect(201);
+    const issued = await request(app).post(path).send(input).expect(201);
     validResponse(issued, "EvalToken");
     const { token } = issued.body;
     expect(issued.body).toEqual({ token: expect.any(String) });
@@ -205,18 +226,18 @@ it("restricts evaluation issuance, creates isolated profiles, and enforces eval 
     expect(stored.expires_at).toEqual(new Date(clockTime + 1800_000));
     await request(app).get("/api/profile").set("Authorization", `Bearer ${token}`).expect(200, { profile });
   }
-  expect(new Set(evalUsers).size).toBe(scenarios.length);
+  expect(new Set(evalUsers).size).toBe(scenarios.length + 24);
   const { rows: evalAccounts } = await pool.query("SELECT email, password_hash FROM users WHERE user_id = ANY($1::uuid[])",
     [evalUsers]);
-  expect(evalAccounts).toEqual(scenarios.map(() => ({ email: null, password_hash: null })));
+  expect(evalAccounts).toEqual(evalUsers.map(() => ({ email: null, password_hash: null })));
 
-  const extra = await request(app).post(path).set("X-Eval-Key", evalTokenKey).send(fixtures.EvalTokenRequest).expect(201);
+  const extra = await request(app).post(path).set("X-Eval-Key", "unused-test-header").send(fixtures.EvalTokenRequest).expect(201);
   const extraToken = extra.body.token;
   evalUsers.push((await auth.authenticateBearer(extraToken, "commerce", "eval-commerce")).user_id);
-  for (let attempts = scenarios.length + 2; attempts < 60; attempts += 1) {
-    await request(app).post(path).set("X-Eval-Key", evalTokenKey).send({}).expect(400);
+  for (let attempts = scenarios.length + 24 + invalidProfiles.length + 1; attempts < 60; attempts += 1) {
+    await request(app).post(path).send({}).expect(400);
   }
-  expectError(await request(app).post(path).set("X-Eval-Key", evalTokenKey)
+  expectError(await request(app).post(path)
     .send(fixtures.EvalTokenRequest).expect(429), "RATE_LIMITED");
 
   clockTime += 1800_000;
