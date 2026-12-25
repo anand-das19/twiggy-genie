@@ -312,6 +312,11 @@ export function createGenie({
         } catch (error) {
           assertActive()
           if (error instanceof ProviderError) usage = error.usage
+          if (process.env.AI_DIAGNOSTICS === 'true') {
+            console.info(JSON.stringify({ component: 'ai_engine', event: 'provider_failure',
+              category: error instanceof ProviderError ? error.category : signal.aborted ? 'timeout' : 'transport_error',
+              status: error instanceof ProviderError ? error.status : null }))
+          }
           if (configuredMode === 'fixture') {
             throw new PortError({
               code: 'UNAVAILABLE', message: 'The fixture model could not process the message.', request_id: auth.request_id,

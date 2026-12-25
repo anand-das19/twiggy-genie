@@ -12,7 +12,7 @@ type ProviderMode = 'live' | 'degraded' | 'fixture'
 type Limits = { rpm: number; daily: number; reserve: number }
 
 export class ProviderError extends Error {
-  constructor(message: string, readonly usage: Usage = zeroUsage) {
+  constructor(message: string, readonly usage: Usage = zeroUsage, readonly category = 'provider_failure', readonly status: number | null = null) {
     super(message)
     this.name = 'ProviderError'
   }
@@ -54,7 +54,7 @@ export function createProviderLimiter() {
       const browser = calls.filter((call) => call.scope === 'browser').length
       if (minute >= limits.rpm || calls.length >= limits.daily
         || (scope === 'browser' && browser >= limits.daily - limits.reserve)) {
-        throw new ProviderError('The live model request limit is reached.')
+        throw new ProviderError('The live model request limit is reached.', zeroUsage, 'application_limit')
       }
       calls.push({ time: now, scope })
     },
@@ -86,7 +86,7 @@ export function createGroqModel(options: { apiKey: string; model: string; fetch?
   return {
     async complete(request) {
       if (!request.responseSchema || estimateInputTokens(request) + maxCompletionTokens > maxRequestTokens) {
-        throw new ProviderError('The live model request exceeds its input limit.')
+        throw new ProviderError('The live model request exceeds its input limit.', zeroUsage, 'input_limit')
       }
       request.signal?.throwIfAborted()
       const response = await fetchProvider('https://api.groq.com/openai/v1/chat/completions', {
@@ -113,15 +113,20 @@ export function createGroqModel(options: { apiKey: string; model: string; fetch?
         input_tokens: tokenCount(body?.usage?.prompt_tokens),
         output_tokens: tokenCount(body?.usage?.completion_tokens),
       }
+      if (process.env.AI_DIAGNOSTICS === 'true') {
+        const category = response.status === 429 ? 'rate_limit' : response.status === 400 ? 'schema_or_request' : response.ok ? 'success' : 'provider_http'
+        console.info(JSON.stringify({ component: 'ai_engine', event: 'provider_response', status: response.status, category }))
+      }
       const choice = body?.choices?.[0]
       const content = choice?.message?.content
       if (!response.ok || choice?.finish_reason !== 'stop' || typeof content !== 'string') {
-        throw new ProviderError('The live model did not return a complete response.', usage)
+        const category = response.status === 429 ? 'rate_limit' : response.status === 400 ? 'schema_or_request' : response.ok ? 'incomplete_response' : 'provider_http'
+        throw new ProviderError('The live model did not return a complete response.', usage, category, response.status)
       }
       try {
         return { value: JSON.parse(content) as unknown, usage }
       } catch {
-        throw new ProviderError('The live model returned invalid JSON.', usage)
+        throw new ProviderError('The live model returned invalid JSON.', usage, 'invalid_json', response.status)
       }
     },
   }

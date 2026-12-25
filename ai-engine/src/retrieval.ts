@@ -42,6 +42,11 @@ type IntentTurnResult = Resolution & {
 
 const dietRank = { any: 0, nonveg: 0, egg: 1, eggetarian: 1, veg: 2, jain: 3 } satisfies Record<Payloads['Diet'], number>
 
+function diagnostic(event: Record<string, unknown>) {
+  if (process.env.AI_DIAGNOSTICS !== 'true') return
+  console.info(JSON.stringify({ component: 'ai_engine', ...event }))
+}
+
 function stricterDiet(current: Payloads['Diet'], requested: Payloads['Diet']) {
   return dietRank[requested] > dietRank[current] ? requested : current
 }
@@ -131,16 +136,22 @@ export async function runIntentTurn(
     ...(parsed.quoted_price_inr || !quote ? {} : { quoted_price_inr: Number(quote) }),
   })
   const normalized = searchIntent(parsed, input.text)
-  const request = mergeRequest(['search', 'add', 'swap'].includes(parsed.action) ? normalized.intent : parsed, activeRequest ?? null, input.text)
+  const useNormalizedIntent = ['search', 'add', 'swap'].includes(parsed.action) || normalized.intent.action !== parsed.action
+  const effectiveParsed = useNormalizedIntent ? normalized.intent : parsed
+  const request = mergeRequest(effectiveParsed, activeRequest ?? null, input.text)
   if (!readActiveRequest(request)) throw new InvalidIntentError()
   input.saveRequest?.(request)
-  const mergedIntent = input.saveRequest ? request.intent : ['search', 'add', 'swap'].includes(parsed.action) ? normalized.intent : parsed
+  const mergedIntent = input.saveRequest ? request.intent : effectiveParsed
   // Cart-line edits must not inherit a previous food query as their target.
   const intent = ['remove', 'set_quantity'].includes(parsed.action)
     ? { ...mergedIntent, query: parsed.query, selected_item: parsed.selected_item } : mergedIntent
   const { constraints, diet, allergens, savedDiet } = mergeRestrictions(intent, input.profile, input.cart?.constraints)
   const result = { intent, usage, constraints }
   const { action, quantity, selected_item: position } = intent
+  diagnostic({ event: 'intent_extracted', action: parsed.action, diet: parsed.diet,
+    budget_inr: parsed.budget_inr, max_eta: parsed.max_eta, min_rating: parsed.min_rating, spice: parsed.spice,
+    allergen_count: parsed.allergens?.length ?? 0, quantity: parsed.quantity, selected_item: parsed.selected_item,
+    normalized_action: normalized.intent.action, ranking: normalized.ranking })
 
   if (reference.conflict) return { ...result, kind: 'question', message: 'Please choose one option or name the dish.' }
 
@@ -221,8 +232,12 @@ export async function runIntentTurn(
   if (intent.min_rating !== null) search.min_rating = intent.min_rating
   if (intent.spice !== null) search.spice = intent.spice
   if (constraints.max_eta_minutes !== undefined) search.max_eta = constraints.max_eta_minutes
+  diagnostic({ event: 'catalogue_search', query_present: Boolean(search.query), quantity: search.quantity,
+    diet: constraints.diet, allergen_count: constraints.exclude_allergens?.length ?? 0, budget_inr: constraints.max_total_inr ?? null,
+    max_eta: search.max_eta ?? null, min_rating: search.min_rating ?? null, spice: search.spice ?? null })
   input.signal?.throwIfAborted()
   const { matches } = await tools.call('search_restaurants', search)
+  const rawCandidates = matches.reduce((count, match) => count + match.dishes.length, 0)
   const eligible = matches.flatMap((match) => {
     if (!match.restaurant.is_open) return []
     if (intent.restaurant && !sameName(match.restaurant.name, intent.restaurant)) return []
@@ -251,6 +266,21 @@ export async function runIntentTurn(
     eligible.sort((a, b) => b.dishes[0].spice_level - a.dishes[0].spice_level)
     for (const match of eligible) match.eta_minutes = match.dishes[0].eta_minutes
   }
+  if (normalized.ranking) {
+    const byRating = (a: typeof eligible[number], b: typeof eligible[number]) =>
+      b.dishes[0].rating - a.dishes[0].rating || b.restaurant.rating - a.restaurant.rating
+    for (const match of eligible) {
+      match.dishes.sort((a, b) => normalized.ranking === 'cheapest' ? a.unit_price_inr - b.unit_price_inr
+        : normalized.ranking === 'fastest' ? a.eta_minutes - b.eta_minutes
+          : b.rating - a.rating || a.unit_price_inr - b.unit_price_inr)
+      match.eta_minutes = match.dishes[0].eta_minutes
+    }
+    eligible.sort((a, b) => normalized.ranking === 'cheapest' ? a.dishes[0].unit_price_inr - b.dishes[0].unit_price_inr
+      : normalized.ranking === 'fastest' ? a.dishes[0].eta_minutes - b.dishes[0].eta_minutes : byRating(a, b))
+  }
+  diagnostic({ event: 'catalogue_result', restaurant_count: matches.length, candidate_count: rawCandidates,
+    eligible_restaurant_count: eligible.length, eligible_dish_count: eligible.reduce((count, match) => count + match.dishes.length, 0),
+    outcome: eligible.length ? 'matches' : 'no_eligible_matches' })
   displayOptions(request, eligible, input.now ?? Date.now())
   const [firstDish, secondDish] = eligible.flatMap((match) => match.dishes)
   if (!firstDish) {

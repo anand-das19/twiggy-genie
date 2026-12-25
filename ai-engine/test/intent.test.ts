@@ -58,6 +58,36 @@ describe('strict intent validation', () => {
 })
 
 describe('retrieval', () => {
+  it('keeps user-derived names and address fragments out of opt-in diagnostics', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const text = 'Find lunch for Jamie Lane at 42 Birch Street.'
+    const original = process.env.AI_DIAGNOSTICS
+    try {
+      delete process.env.AI_DIAGNOSTICS
+      await mockTurn(text, { ...dosaIntent, action: 'search', query: 'Jamie Lane 42 Birch Street' }).result
+      expect(info).not.toHaveBeenCalled()
+      process.env.AI_DIAGNOSTICS = 'true'
+      await mockTurn(text, { ...dosaIntent, action: 'search', query: 'Jamie Lane 42 Birch Street' }).result
+      const output = info.mock.calls.map(([value]) => String(value)).join('\n')
+      expect(output).toContain('intent_extracted')
+      expect(output).toContain('catalogue_search')
+      expect(output).not.toContain('Jamie Lane')
+      expect(output).not.toContain('42 Birch Street')
+    } finally {
+      if (original === undefined) delete process.env.AI_DIAGNOSTICS
+      else process.env.AI_DIAGNOSTICS = original
+      info.mockRestore()
+    }
+  })
+
+  it('turns a clear show request into search when extraction says clarify', async () => {
+    const { result, call } = mockTurn('Show me noodles', { ...dosaIntent, action: 'clarify', query: 'Show me noodles' }, {
+      matches: [{ ...exampleMatch, dishes: [{ ...exampleDish, name: 'Noodles' }] }],
+    })
+    await expect(result).resolves.toMatchObject({ kind: 'suggestions', intent: { action: 'search', query: 'noodles' } })
+    expect(call).toHaveBeenCalledWith('search_restaurants', expect.objectContaining({ query: 'noodles' }))
+  })
+
   it('removes a dietary qualifier from a named search without removing ingredients', async () => {
     const { result, call } = mockTurn('Find vegetarian noodles under ₹300. I no longer want fried rice.', {
       ...dosaIntent, action: 'search', query: 'vegetarian noodles', diet: 'veg', budget_inr: 300,
@@ -72,6 +102,33 @@ describe('retrieval', () => {
     const named = mockTurn('Find "Vegetarian Noodles".', { ...dosaIntent, action: 'search', query: 'Vegetarian Noodles', diet: 'veg' }, { matches: [] })
     await named.result
     expect(named.call).toHaveBeenCalledWith('search_restaurants', expect.objectContaining({ query: 'Vegetarian Noodles' }))
+  })
+
+  it.each([
+    ['I want the best noodles.', 'best', 'noodles'],
+    ['Find the cheapest noodles.', 'cheapest', 'noodles'],
+    ['Show me the fastest noodles.', 'fastest', 'noodles'],
+    ['Find the highest rated noodles.', 'highest_rated', 'noodles'],
+  ] as const)('separates %s ranking from the catalogue query', async (text, _rank, query) => {
+    const { result, call } = mockTurn(text, { ...dosaIntent, action: 'search', query: `${_rank === 'highest_rated' ? 'highest rated' : _rank} noodles` }, {
+      matches: [{ ...exampleMatch, dishes: [{ ...exampleDish, name: 'Noodles', rating: 4.2 }] }],
+    })
+    await expect(result).resolves.toMatchObject({ kind: 'suggestions' })
+    expect(call).toHaveBeenCalledWith('search_restaurants', expect.objectContaining({ query }))
+  })
+
+  it.each([
+    ['best noodles', 'best', 'D0002'], ['cheapest noodles', 'cheapest', 'D0002'],
+    ['fastest noodles', 'fastest', 'D0001'], ['highest rated noodles', 'highest rated', 'D0002'],
+  ])('ranks %s with catalogue fields', async (query, phrase, firstId) => {
+    const low = { ...exampleDish, dish_id: 'D0001', name: 'Noodles', rating: 3, unit_price_inr: 300, eta_minutes: 20 }
+    const high = { ...exampleDish, dish_id: 'D0002', name: 'Noodles', rating: 4, unit_price_inr: 200, eta_minutes: 25 }
+    const lowMatch = { ...exampleMatch, restaurant: { ...exampleMatch.restaurant, rating: 3 }, dishes: [low] }
+    const highMatch = { ...exampleMatch, restaurant: { ...exampleMatch.restaurant, restaurant_id: 'R002', rating: 4 }, dishes: [high] }
+    const { result } = mockTurn(`Find ${phrase}.`, { ...dosaIntent, action: 'search', query }, { matches: [lowMatch, highMatch] })
+    const response = await result
+    expect(response.kind).toBe('suggestions')
+    if (response.kind === 'suggestions') expect(response.matches[0].dishes[0].dish_id).toBe(firstId)
   })
 
   it('treats generic spicy food as a preference and keeps all applicable restrictions', async () => {
