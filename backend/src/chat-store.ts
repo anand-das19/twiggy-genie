@@ -4,6 +4,9 @@ import type { AuthContext } from "./auth.js";
 import { ApiError } from "./errors.js";
 import type { Payloads } from "./payloads.js";
 import { getValidator } from "./schemas.js";
+import { serializeActiveRequest, type ActiveRequest } from "./active-request.js";
+
+export type { ActiveRequest } from "./active-request.js";
 
 type ChatTurn = Payloads["ChatTurn"];
 type ChatResult = Payloads["ChatResult"];
@@ -17,17 +20,19 @@ interface ChatState {
   chat_id: string;
   last_result: ChatResult | null;
   pending: PendingApproval | null;
+  active_request: ActiveRequest | null;
 }
 
 type ChatClaim = { kind: "replay"; result: ChatResult } | { kind: "claimed"; lease: string; state: ChatState };
 
 export interface ChatStore {
   claim(auth: AuthContext, turn: ChatTurn): Promise<ChatClaim>;
-  finish(lease: string, result: ChatResult, pending: PendingApproval | null): Promise<ChatResult>;
+  finish(lease: string, result: ChatResult, pending: PendingApproval | null, activeRequest?: ActiveRequest | null): Promise<ChatResult>;
   abandon(lease: string): Promise<void>;
 }
 
 interface ChatRow {
+  active_request: ActiveRequest | null;
   chat_id: string;
   last_response: ChatResult | null;
   pending_confirmation_id: string | null;
@@ -68,7 +73,7 @@ async function findTurn(client: PoolClient, userId: string, turnId: string): Pro
 const clearApproval = `UPDATE chats SET lease_id = NULL, lease_expires_at = NULL,
   pending_confirmation_id = NULL, pending_stage = NULL WHERE user_id = $1 AND chat_id = $2 AND lease_id = $3`;
 
-export function createChatStore(database: Pick<Pool, "connect" | "query">, clock: () => Date): ChatStore {
+export function createChatStore(database: Pick<Pool, "query"> & { connect: () => Promise<PoolClient> }, clock: () => Date): ChatStore {
   async function transaction<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await database.connect();
     try {
@@ -101,10 +106,10 @@ export function createChatStore(database: Pick<Pool, "connect" | "query">, clock
 
         const chatId = turn?.chat_id ?? input.chat_id;
         const { rows: [chat] } = chatId
-          ? await client.query<ChatRow>(`SELECT chat_id, last_response, pending_confirmation_id, pending_stage, lease_expires_at
+          ? await client.query<ChatRow>(`SELECT chat_id, last_response, pending_confirmation_id, pending_stage, lease_expires_at, active_request
               FROM chats WHERE user_id = $1 AND chat_id = $2 FOR UPDATE`, [userId, chatId])
           : await client.query<ChatRow>(`INSERT INTO chats (user_id) VALUES ($1)
-              RETURNING chat_id, last_response, pending_confirmation_id, pending_stage, lease_expires_at`, [userId]);
+              RETURNING chat_id, last_response, pending_confirmation_id, pending_stage, lease_expires_at, active_request`, [userId]);
         if (!chat) throw new ApiError("NOT_FOUND");
 
         // Finish can commit between the first turn read and the chat row lock.
@@ -123,11 +128,13 @@ export function createChatStore(database: Pick<Pool, "connect" | "query">, clock
         await client.query(`UPDATE chats SET lease_id = $3, lease_expires_at = $4,
           pending_confirmation_id = $5, pending_stage = $6 WHERE user_id = $1 AND chat_id = $2`,
         [userId, chat.chat_id, bound.id, new Date(now.getTime() + leaseMs), pending?.confirmation_id ?? null, pending?.stage ?? null]);
-        return { kind: "claimed", lease, state: { chat_id: chat.chat_id, last_result: chat.last_response, pending } };
+        return { kind: "claimed", lease, state: { chat_id: chat.chat_id, last_result: chat.last_response, pending,
+          active_request: chat.active_request } };
       });
     },
 
-    async finish(lease, result, pending) {
+    async finish(lease, result, pending, activeRequest) {
+      const activeJson = activeRequest == null ? null : serializeActiveRequest(activeRequest);
       const bound = readLease(lease);
       if (!bound) throw new ApiError("CONFLICT", "The turn lease is inactive.");
       const { userId, chatId, turnId, id } = bound;
@@ -155,8 +162,10 @@ export function createChatStore(database: Pick<Pool, "connect" | "query">, clock
           WHERE user_id = $1 AND turn_id = $2 AND chat_id = $3 AND response IS NULL`, [userId, turnId, chatId, result]);
         if (!saved.rowCount) throw new ApiError("CONFLICT", "The result does not match the turn.");
         await client.query(`UPDATE chats SET last_response = $3, pending_confirmation_id = $4, pending_stage = $5,
+          active_request = CASE WHEN $6::boolean THEN $7::jsonb ELSE active_request END,
           lease_id = NULL, lease_expires_at = NULL WHERE user_id = $1 AND chat_id = $2`,
-        [userId, chatId, result, pending?.confirmation_id ?? null, pending?.stage ?? null]);
+        [userId, chatId, result, pending?.confirmation_id ?? null, pending?.stage ?? null,
+          activeRequest !== undefined, activeJson]);
         return result;
       });
       if (!persisted) throw new ApiError("CONFLICT", "The turn lease is inactive.");

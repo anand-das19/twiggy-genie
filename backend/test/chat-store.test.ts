@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import fixtures from "../../contracts/fixtures.json";
 import type { AuthContext } from "../src/auth.js";
 import { createChatStore } from "../src/chat-store.js";
+import type { ActiveRequest } from "../src/active-request.js";
 import { createBackend, createDatabase } from "../src/index.js";
 import type { Payloads } from "../src/payloads.js";
 import { createProfiles } from "../src/profile.js";
@@ -120,13 +121,13 @@ it("clears approval at 25 seconds and fences a stale or altered lease", async ()
   const { chatId, result, pending } = await savePreview(auth);
   const first = message(chatId);
   const active = await claim(auth, first);
-  expect(active.state).toEqual({ chat_id: chatId, last_result: result, pending });
+  expect(active.state).toEqual({ chat_id: chatId, last_result: result, pending, active_request: null });
   const next = message(chatId);
   now += 24_999;
   await expect(backend.chatStore.claim(auth, next)).rejects.toMatchObject({ code: "CONFLICT" });
   now += 1;
   const recovered = await claim(auth, next, createChatStore(database, clock));
-  expect(recovered.state).toEqual({ chat_id: chatId, last_result: result, pending: null });
+  expect(recovered.state).toEqual({ chat_id: chatId, last_result: result, pending: null, active_request: null });
   const forged = recovered.lease.replace(next.turn_id, first.turn_id);
   await expect(backend.chatStore.finish(forged, answer(chatId, first.turn_id), null)).rejects.toMatchObject({ code: "CONFLICT" });
   await backend.chatStore.abandon(active.lease);
@@ -134,6 +135,121 @@ it("clears approval at 25 seconds and fences a stale or altered lease", async ()
     .rejects.toMatchObject({ code: "CONFLICT" });
   const saved = await backend.chatStore.finish(recovered.lease, answer(chatId, next.turn_id), null);
   expect(await backend.chatStore.claim(auth, next)).toEqual({ kind: "replay", result: saved });
+}, 15_000);
+
+function requestState(quantity = 1): ActiveRequest {
+  return {
+    version: 1,
+    intent: { action: "search", query: "dosa", quantity, selected_item: null, diet: "veg", allergens: ["peanut"],
+      budget_inr: 400, min_rating: null, spice: null, max_eta: 30, restaurant: "Chaat Hub 1", quoted_price_inr: 343 },
+    options: [{ restaurant_id: "R001", dish_id: "D0001", unit_price_inr: 343, eta_minutes: 11 }],
+    selection_expires_at: "2027-01-01T12:05:00Z", spice_preference: "mild",
+  };
+}
+
+it("creates, retrieves, replaces, preserves, and clears the active request with the response", async () => {
+  const auth = await account();
+  const firstTurn = message();
+  const first = await claim(auth, firstTurn);
+  expect(first.state.active_request).toBeNull();
+  const initial = requestState();
+  const result = answer(first.state.chat_id, firstTurn.turn_id);
+  await backend.chatStore.finish(first.lease, result, null, initial);
+  const { rows: [stored] } = await database.query("SELECT active_request, last_response FROM chats WHERE chat_id = $1", [first.state.chat_id]);
+  expect(stored).toEqual({ active_request: initial, last_response: result });
+  expect(await backend.chatStore.claim(auth, firstTurn)).toEqual({ kind: "replay", result });
+
+  let expected: ActiveRequest | null = initial;
+  for (const [index, update] of [undefined, undefined, requestState(2), null].entries()) {
+    const turn = message(first.state.chat_id);
+    const current = await claim(auth, turn, createChatStore(database, clock));
+    expect(current.state.active_request).toEqual(expected);
+    if (index === 0) {
+      await backend.chatStore.finish(current.lease, answer(first.state.chat_id, turn.turn_id), null);
+    } else {
+      await backend.chatStore.finish(current.lease, answer(first.state.chat_id, turn.turn_id), null, update);
+    }
+    if (update !== undefined) expected = update;
+  }
+  const cleared = await claim(auth, message(first.state.chat_id));
+  expect(cleared.state.active_request).toBeNull();
+}, 15_000);
+
+it("preserves active requests through concurrent claims, abandonment, expiry, and foreign reads", async () => {
+  const auth = await account();
+  const other = await account();
+  const { chatId, result, pending } = await savePreview(auth);
+  const turn = message(chatId);
+  const first = await claim(auth, turn);
+  const activeRequest = requestState();
+  await backend.chatStore.finish(first.lease, { ...result, turn_id: turn.turn_id }, pending, activeRequest);
+  const competing = message(chatId);
+  const claims = await Promise.allSettled([backend.chatStore.claim(auth, competing), backend.chatStore.claim(auth, competing)]);
+  const winner = claims.find((value) => value.status === "fulfilled");
+  expect(claims.filter(({ status }) => status === "rejected")).toHaveLength(1);
+  if (!winner || winner.status !== "fulfilled" || winner.value.kind !== "claimed") throw new Error("Expected one lease.");
+  expect(winner.value.state).toMatchObject({ active_request: activeRequest, pending });
+  await expect(backend.chatStore.claim(other, message(chatId))).rejects.toMatchObject({ code: "NOT_FOUND" });
+  const otherChat = await claim(other, message());
+  expect(otherChat.state.active_request).toBeNull();
+  await backend.chatStore.abandon(winner.value.lease);
+  const abandoned = await claim(auth, competing);
+  expect(abandoned.state).toMatchObject({ active_request: activeRequest, pending: null });
+  now += 25_000;
+  await expect(backend.chatStore.finish(abandoned.lease, answer(chatId, competing.turn_id), null, null))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  const recoveryTurn = message(chatId);
+  const recovered = await claim(auth, recoveryTurn);
+  expect(recovered.state).toMatchObject({ active_request: activeRequest, pending: null });
+  await backend.chatStore.abandon(abandoned.lease);
+  await backend.chatStore.finish(recovered.lease, answer(chatId, recoveryTurn.turn_id), null);
+}, 15_000);
+
+it("rejects unbounded or extra state fields and rolls back a failed response-and-state write", async () => {
+  const auth = await account();
+  const preview = await savePreview(auth);
+  const firstTurn = message(preview.chatId);
+  const first = await claim(auth, firstTurn);
+  const initial = requestState();
+  const priorResult = { ...preview.result, turn_id: firstTurn.turn_id };
+  await backend.chatStore.finish(first.lease, priorResult, preview.pending, initial);
+  const turn = message(first.state.chat_id);
+  const next = await claim(auth, turn);
+  const result = answer(first.state.chat_id, turn.turn_id);
+  const valid = requestState(2);
+  const invalid = [
+    { ...valid, token: "forbidden" }, { ...valid, version: 2 },
+    { ...valid, intent: { ...valid.intent, quantity: 21 } },
+    { ...valid, intent: { ...valid.intent, raw_prompt: "forbidden" } },
+    { ...valid, intent: { ...valid.intent, query: "x".repeat(49) } },
+    { ...valid, intent: { ...valid.intent, allergens: ["unknown"] } },
+    { ...valid, options: Array(51).fill(valid.options[0]) },
+    { ...valid, options: [{ ...valid.options[0], eta_minutes: 301 }] },
+    { ...valid, selection_expires_at: "invalid" },
+  ];
+  for (const state of invalid) await expect(backend.chatStore.finish(next.lease, result, null, state as ActiveRequest))
+    .rejects.toMatchObject({ code: "VALIDATION" });
+
+  const failing = createChatStore({ query: database.query.bind(database), async connect() {
+    const client = await database.connect();
+    return new Proxy(client, { get(target, key) {
+      if (key === "query") return (sql: string, values?: unknown[]) => {
+        if (sql.includes("UPDATE chats SET last_response")) throw new Error("Injected state write failure");
+        return target.query(sql, values);
+      };
+      if (key === "release") return target.release.bind(target);
+      return Reflect.get(target, key, target);
+    } });
+  } }, clock);
+  await expect(failing.finish(next.lease, result, null, valid)).rejects.toThrow("Injected state write failure");
+  const { rows: [saved] } = await database.query(`SELECT c.active_request, c.last_response, t.response,
+    c.pending_confirmation_id, c.pending_stage
+    FROM chats c JOIN chat_turns t USING (user_id, chat_id) WHERE c.chat_id = $1 AND t.turn_id = $2`,
+  [first.state.chat_id, turn.turn_id]);
+  expect(saved).toEqual({ active_request: initial, last_response: priorResult, response: null,
+    pending_confirmation_id: preview.pending.confirmation_id, pending_stage: preview.pending.stage });
+  await backend.chatStore.finish(next.lease, result, null, valid);
+  expect((await claim(auth, message(first.state.chat_id))).state.active_request).toEqual(valid);
 }, 15_000);
 
 it("commits expiry cleanup, rejects foreign approvals, and abandons failed turns without saving a response", async () => {

@@ -1,4 +1,7 @@
 import type { PoolClient } from "pg";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import fixtures from "../../contracts/fixtures.json";
 import { createDatabase } from "../src/index.js";
@@ -100,3 +103,40 @@ it("enforces ownership, quantities, and confirmation reuse in PostgreSQL", async
     await pool.end();
   }
 });
+
+it("adds nullable active request state without changing existing chat rows", async () => {
+  if (!process.env.TEST_DATABASE_URL) throw new Error("Set TEST_DATABASE_URL.");
+  const pool = createDatabase(process.env.TEST_DATABASE_URL);
+  const schema = `chat_migration_${randomUUID().replaceAll("-", "")}`;
+  try {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`CREATE SCHEMA ${schema}`);
+      await client.query(`SET LOCAL search_path TO ${schema}`);
+      await client.query(await readFile(join(__dirname, "../migrations/001_initial.sql"), "utf8"));
+      await client.query(await readFile(join(__dirname, "../migrations/002_allow_eggetarian.sql"), "utf8"));
+      const { rows: [{ user_id }] } = await client.query("INSERT INTO users DEFAULT VALUES RETURNING user_id");
+      await client.query("INSERT INTO carts (user_id) VALUES ($1)", [user_id]);
+      const { rows: [{ confirmation_id }] } = await client.query(`INSERT INTO confirmations
+        (user_id, cart_revision, profile_revision, total_inr, expires_at)
+        VALUES ($1, 0, 0, 343, '2027-01-01T12:05:00Z') RETURNING confirmation_id`, [user_id]);
+      const lease = randomUUID();
+      const { rows: [before] } = await client.query(`INSERT INTO chats
+        (user_id, last_response, lease_id, lease_expires_at, pending_confirmation_id, pending_stage)
+        VALUES ($1, $2, $3, $4, $5, 'first') RETURNING *`,
+      [user_id, fixtures.ChatResult, lease, "2027-01-01T12:00:25Z", confirmation_id]);
+      await client.query(await readFile(join(__dirname, "../migrations/003_chat_active_request.sql"), "utf8"));
+      const { rows: [after] } = await client.query("SELECT * FROM chats WHERE chat_id = $1", [before.chat_id]);
+      expect(after).toEqual({ ...before, active_request: null });
+      const { rows: [fresh] } = await client.query("INSERT INTO chats (user_id) VALUES ($1) RETURNING active_request", [user_id]);
+      expect(fresh.active_request).toBeNull();
+      await expectRejection(client, "UPDATE chats SET active_request = '[]'::jsonb WHERE chat_id = $1", [before.chat_id], "23514");
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  } finally {
+    await pool.end();
+  }
+}, 15_000);

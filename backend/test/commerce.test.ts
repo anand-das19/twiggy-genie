@@ -37,8 +37,10 @@ beforeAll(async () => {
     await client.query(`SET LOCAL search_path TO ${fixtureSchema}`);
     await client.query(await readFile(join(__dirname, "../migrations/001_initial.sql"), "utf8"));
     await client.query(await readFile(join(__dirname, "../migrations/002_allow_eggetarian.sql"), "utf8"));
+    await client.query(await readFile(join(__dirname, "../migrations/003_chat_active_request.sql"), "utf8"));
     await client.query(`CREATE TABLE schema_migrations (version text PRIMARY KEY, filename text NOT NULL);
-      INSERT INTO schema_migrations VALUES ('001', '001_initial.sql'), ('002', '002_allow_eggetarian.sql')`);
+      INSERT INTO schema_migrations VALUES ('001', '001_initial.sql'), ('002', '002_allow_eggetarian.sql'),
+        ('003', '003_chat_active_request.sql')`);
     const { restaurant, dishes: [dish] } = fixtures.MenuResult;
     await client.query(`INSERT INTO restaurants
       (restaurant_id, name, city, cuisine, lat, lng, rating, open_hours, is_open, price_band)
@@ -174,11 +176,11 @@ it("checks migration and seed readiness separately from the process and chat pro
 
   const missingMigration = await fixturePool.connect();
   try {
-    await missingMigration.query("DELETE FROM schema_migrations WHERE version = '002'");
+    await missingMigration.query("DELETE FROM schema_migrations WHERE version = '003'");
     const fixture = createBackend({ database: fixturePool, catalogMode: "fixture", logError: () => {} });
     expect(await fixture.isReady()).toBe(false);
   } finally {
-    await missingMigration.query("INSERT INTO schema_migrations VALUES ('002', '002_allow_eggetarian.sql')");
+    await missingMigration.query("INSERT INTO schema_migrations VALUES ('003', '003_chat_active_request.sql')");
     missingMigration.release();
   }
   const token = await missing.auth.issueEvalToken(fixtures.Profile);
