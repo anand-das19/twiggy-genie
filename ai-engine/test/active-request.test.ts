@@ -341,13 +341,29 @@ describe('persisted active request', () => {
     const saved: SavedRestrictions = { ...profile, diet: 'veg', allergens: ['soy'], budget_inr: 200 }
     const app = setup(saved)
     const initial = await app.turn('Find rice under 190, no peanuts.', { ...empty, query: name, allergens: ['peanut'], budget_inr: 190 })
-    await app.turn('Find pizza.', { ...empty, query: 'pizza' }, initial.chat_id)
+    await app.turn('New request: find pizza.', { ...empty, query: 'pizza' }, initial.chat_id)
     expect(app.active?.intent.budget_inr).toBeNull()
     expect(app.active?.intent.allergens).toBeNull()
     const args = app.calls.filter(c => c.name === 'search_restaurants').at(-1)!.input
     expect(args.constraints).toMatchObject({ diet: 'veg', exclude_allergens: ['soy'], max_total_inr: 200 })
     const intruder = await app.store.claim({ ...app.auth, user_id: randomUUID() }, { action: 'message', text: 'hello', turn_id: randomUUID(), chat_id: initial.chat_id }).catch(error => error)
     expect(intruder.error.code).toBe('NOT_FOUND')
+  })
+
+  it('switches the dish search while retaining safety limits and clearing dish preferences', async () => {
+    const app = setup()
+    const first = await app.turn('Find spicy fried rice under 300, no peanuts within 30 minutes.', {
+      ...empty, query: 'fried rice', budget_inr: 300, allergens: ['peanut'], max_eta: 30,
+    })
+    await app.turn('Find vegetarian noodles under ₹300. I no longer want fried rice.', {
+      ...empty, query: 'vegetarian noodles', diet: 'veg', budget_inr: 300,
+    }, first.chat_id)
+    expect(app.active?.intent).toMatchObject({ query: 'noodles', diet: 'veg', allergens: ['peanut'], budget_inr: 300, max_eta: 30 })
+    expect(app.active?.spice_preference).toBeNull()
+    expect(app.calls.filter(c => c.name === 'search_restaurants').at(-1)?.input).toMatchObject({
+      query: 'noodles', constraints: { diet: 'veg', exclude_allergens: ['peanut'], max_total_inr: 300, max_eta_minutes: 30 },
+    })
+    expect(app.calls.some(c => c.name === 'add_to_cart')).toBe(false)
   })
 
   it('clears choices on cancellation while retaining the active request limits', async () => {

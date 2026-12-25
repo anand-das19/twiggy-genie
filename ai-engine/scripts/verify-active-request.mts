@@ -71,7 +71,7 @@ try {
   assert.equal(await count(), 0)
   const preview = await turn('Show my order preview.', { ...empty, action: 'preview' })
   assert.equal(preview.kind, 'preview')
-  const confirmation = { action: 'confirm', turn_id: randomUUID(), chat_id: chat, confirmation_id: preview.preview.confirmation_id }
+  const confirmation = { action: 'message', turn_id: randomUUID(), chat_id: chat, text: 'Yes, confirm my order.' }
   const postConfirmation = async () => {
     const response = await fetch(`${base}/api/chat/turn`, { method: 'POST', headers, body: JSON.stringify(confirmation) })
     assert.equal(response.status, 200)
@@ -82,6 +82,15 @@ try {
   assert.equal(await count(), 1)
   assert.equal(await persisted(), null)
   assert.deepEqual(await postConfirmation(), order)
+  assert.equal(await count(), 1)
+  await turn('Find fried rice under ₹300, no peanuts.', { ...empty, query: 'fried rice', budget_inr: 300, allergens: ['peanut'] })
+  const noodles = await turn('Find vegetarian noodles under ₹300. I no longer want fried rice.', {
+    ...empty, query: 'vegetarian noodles', diet: 'veg', budget_inr: 300,
+  })
+  assert.equal(noodles.kind, 'suggestions')
+  assert(noodles.matches.flatMap((match: any) => match.dishes).every((dish: any) => dish.veg_type === 'veg' && dish.unit_price_inr <= 300))
+  assert.equal((await persisted()).intent.query, 'noodles')
+  assert.deepEqual((await persisted()).intent.allergens, ['peanut'])
   assert.equal(await count(), 1)
   console.log(JSON.stringify({ rehearsalTurns: 7, requestPersisted: true, restaurant: 'R027', total_inr: 184,
     etaLimit: 30, zeroOrdersBeforeApproval: true, ordersAfterApproval: 1, requestCleared: true, duplicateReplay: true, groqRequests: 0 }))

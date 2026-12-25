@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import contracts from '../../contracts/schemas.json' with { type: 'json' }
 import { createGenie } from '../src/genie.js'
 import type { Model } from '../src/model.js'
-import { createTurnTools, maxToolCalls } from '../src/policy.js'
+import { approvalAction, createTurnTools, maxToolCalls } from '../src/policy.js'
 import type { AuthContext, OpenToolClient, Payloads, ToolName } from '../src/ports.js'
 import { createInMemoryChatStore, createReplayToolClient, dosaIntent, fixtures } from './fakes.js'
 
@@ -78,6 +78,11 @@ function setup(responses: Record<string, unknown> = {}, budget_inr = 400) {
 }
 
 describe('Genie approval', () => {
+  it.each(['No, confirm my order', 'Yes, confirm my order if it arrives early', 'Do not confirm my order',
+    'Maybe confirm my order', 'Yes, confirm my order?', 'Confirm my order tomorrow'])('rejects ambiguous approval %s', text => {
+    expect(approvalAction(message(text))).toBeNull()
+  })
+
   it('builds a preview, places after an exact affirmative reply, and replays duplicate turns', async () => {
     const text = fixtures.ChatTurn.text
     const fake = setup({ [text]: dosaIntent })
@@ -104,7 +109,7 @@ describe('Genie approval', () => {
     expect(first.close).toHaveBeenCalledOnce()
 
     const place = fake.queue([view(fixtures.Cart), { name: 'place_order', input: fixtures.Place, output: fixtures.Order }])
-    const confirm = message('  Yes, please. ', preview.chat_id)
+    const confirm = message('  Yes, confirm my order. ', preview.chat_id)
     const receipt = await fake.run(confirm)
     expect(receipt).toMatchObject({ kind: 'order', order: fixtures.Order, usage })
     expect(await fake.run(confirm)).toEqual(receipt)

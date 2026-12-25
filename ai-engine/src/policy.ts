@@ -18,11 +18,15 @@ export function isChatTurn(value: unknown): value is Payloads['ChatTurn'] {
 }
 
 type ApprovalAction = 'confirm' | 'confirm_high' | 'affirmative' | 'cancel_preview'
-const affirmativeReplies = new Set(['yes', 'yes please', 'yes, please', 'confirm', 'confirm the order', 'place the order'])
+const affirmativeReplies = new Set([
+  'yes', 'yes please', 'yes, please', 'confirm', 'confirm the order', 'confirm my order',
+  'place the order', 'place my order', 'yes confirm my order', 'yes, confirm my order',
+  'yes confirm the order', 'yes, confirm the order', 'yes place my order', 'yes, place my order',
+])
 
 export function approvalAction(turn: Payloads['ChatTurn']): ApprovalAction | null {
   if (turn.action !== 'message') return turn.action
-  const text = turn.text?.trim().toLowerCase().replace(/[.!]$/, '')
+  const text = turn.text?.trim().toLowerCase().replace(/[.!]$/, '').replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ')
   if (text === 'confirm high total' || text === 'confirm the high total') return 'confirm_high'
   return text && affirmativeReplies.has(text) ? 'affirmative' : null
 }

@@ -58,6 +58,22 @@ describe('strict intent validation', () => {
 })
 
 describe('retrieval', () => {
+  it('removes a dietary qualifier from a named search without removing ingredients', async () => {
+    const { result, call } = mockTurn('Find vegetarian noodles under ₹300. I no longer want fried rice.', {
+      ...dosaIntent, action: 'search', query: 'vegetarian noodles', diet: 'veg', budget_inr: 300,
+    }, { matches: [] })
+    await result
+    expect(call).toHaveBeenCalledExactlyOnceWith('search_restaurants', expect.objectContaining({
+      query: 'noodles', constraints: expect.objectContaining({ diet: 'veg', max_total_inr: 300 }),
+    }))
+    const egg = mockTurn('Find egg noodles.', { ...dosaIntent, action: 'search', query: 'egg noodles', diet: 'eggetarian' }, { matches: [] })
+    await egg.result
+    expect(egg.call).toHaveBeenCalledWith('search_restaurants', expect.objectContaining({ query: 'egg noodles' }))
+    const named = mockTurn('Find "Vegetarian Noodles".', { ...dosaIntent, action: 'search', query: 'Vegetarian Noodles', diet: 'veg' }, { matches: [] })
+    await named.result
+    expect(named.call).toHaveBeenCalledWith('search_restaurants', expect.objectContaining({ query: 'Vegetarian Noodles' }))
+  })
+
   it('treats generic spicy food as a preference and keeps all applicable restrictions', async () => {
     const text = 'Find something spicy under 300 within 30 minutes, no peanuts, vegetarian.'
     const intent = { ...dosaIntent, action: 'search', query: 'spicy vegetarian dish', spice: 5, diet: 'veg', allergens: ['peanut'], budget_inr: 300, max_eta: 30 }

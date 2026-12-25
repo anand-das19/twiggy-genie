@@ -4,6 +4,7 @@ import { intentSchema } from './intent.js'
 import type { Intent } from './intent.js'
 import type { Payloads } from './ports.js'
 import { sameName, variantBase } from './dish-name.js'
+import { positiveSearchText } from './search-intent.js'
 
 export interface ActiveRequest {
   version: 1
@@ -51,11 +52,13 @@ export function mergeRequest(parsed: Intent, previous: ActiveRequest | null, tex
     && !sameName(variantBase(parsed.query), variantBase(previous.intent.query))
     && !parsed.query.toLowerCase().includes(previous.intent.query.toLowerCase())
     && !previous.intent.query.toLowerCase().includes(parsed.query.toLowerCase()) && !corrected && parsed.action !== 'swap'
-  const reset = /\b(start over|new request|new order|forget that)\b/i.test(text) || newDish
+  const explicitReset = /\b(start over|new request|new order|forget that)\b/i.test(text)
+  const reset = explicitReset || newDish
   const prior = reset ? null : previous
   const old = prior?.intent
-  const diet = old?.diet && parsed.diet && ranks[old.diet] > ranks[parsed.diet] ? old.diet : parsed.diet ?? old?.diet ?? null
-  const allergens = [...new Set([...(old?.allergens ?? []), ...(parsed.allergens ?? [])])]
+  const safety = newDish && parsed.action === 'search' && !explicitReset ? previous?.intent : old
+  const diet = safety?.diet && parsed.diet && ranks[safety.diet] > ranks[parsed.diet] ? safety.diet : parsed.diet ?? safety?.diet ?? null
+  const allergens = [...new Set([...(safety?.allergens ?? []), ...(parsed.allergens ?? [])])]
   const restaurantCorrection = /^\s*(?:i said|instead use|change (?:it )?to)\s+(.+?)[.!]?$/i.exec(text)
   const shorterName = old?.query && parsed.query && old.query.toLowerCase().includes(parsed.query.toLowerCase())
   const intent = {
@@ -65,15 +68,15 @@ export function mergeRequest(parsed: Intent, previous: ActiveRequest | null, tex
     quoted_price_inr: parsed.quoted_price_inr ?? old?.quoted_price_inr ?? null,
     quantity: parsed.quantity ?? old?.quantity ?? null,
     diet, allergens: allergens.length ? allergens : parsed.allergens ?? old?.allergens ?? null,
-    budget_inr: minimum(old?.budget_inr ?? null, parsed.budget_inr),
-    max_eta: minimum(old?.max_eta ?? null, parsed.max_eta),
+    budget_inr: minimum(safety?.budget_inr ?? null, parsed.budget_inr),
+    max_eta: minimum(safety?.max_eta ?? null, parsed.max_eta),
     spice: parsed.spice ?? old?.spice ?? null,
     min_rating: parsed.min_rating ?? old?.min_rating ?? null,
     selected_item: parsed.selected_item,
   }
   return {
     version: 1, intent,
-    spice_preference: /\b(spicy|hot)\b/i.test(text) ? 'spicy' : /\bmild\b/i.test(text) ? 'mild' : prior?.spice_preference ?? null,
+    spice_preference: /\b(spicy|hot)\b/i.test(positiveSearchText(text)) ? 'spicy' : /\bmild\b/i.test(positiveSearchText(text)) ? 'mild' : prior?.spice_preference ?? null,
     options: prior?.options ?? [], selection_expires_at: prior?.selection_expires_at ?? null,
   }
 }
