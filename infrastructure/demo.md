@@ -15,6 +15,18 @@ This guide uses existing verified results and seeded catalogue facts. It is not 
 
 Do not include a token in slides, shell history, recordings, or reports. Public evaluation token issuance is for the approved judging window. Use the browser-issued commerce token for this demo.
 
+## Candidate Delhi rehearsal
+
+Use a new Delhi demo account and an empty cart. Send `I want one spicy Schezwan Fried Rice under INR 300, no peanuts, and it should arrive within 30 minutes.` Inspect the returned eligible choices.
+
+Send `Add one Schezwan Fried Rice (Regular) from Sweet House 27 priced at ₹184 to my cart and show me the order preview.` Check the actual response for R027 and D0668, one unit, INR 184, and an ETA of at most 30 minutes. Check that the INR 300 cap and peanut exclusion remain active. Stop if the result differs. Do not place an order until the preview is correct.
+
+Show that no order exists before approval. Use the explicit confirmation action once. Read the receipt and order history. The same confirmation replay must not create a second order. Use the API or recorded local integration evidence to demonstrate replay protection.
+
+A short correction such as `i said sweet house 27` can ask for a full request. Explain the limitation and supply the full dish and restaurant name. Do not claim that every correction produces suggestions.
+
+The exact selection and long-request extraction passed in focused live checks. Confirmation, independent readback, and duplicate replay passed in a separate deterministic local replay. These checks do not establish a new full evaluation score. Rehearse the public browser flow after the approved release is deployed. Pace requests within the service limits.
+
 ## Scenario 1: Genie order with explicit approval
 
 **Objective:** Show that Genie finds a safe dish, lets the user choose it, shows a preview, and places the order only after approval.
@@ -90,3 +102,11 @@ The original run reported 6 constraint violations, mean 1.84 tool calls, median 
 3. If the organizer token route returns 404, use the browser-issued commerce token for the demo.
 4. If public MCP token creation fails, show the recorded external MCP evidence or run the local fixture client. Do not claim a new public authenticated check.
 5. Rehearse all three scenarios once with the entrant. Record the date, release SHA, screenshots that contain no token, and any failures. This rehearsal remains outstanding.
+## Final browser and submission checklist
+
+1. After the approved deployment, open the public app in a clean browser. Check readiness, sign-up, login, profile, catalogue, and cart. Use the Delhi rehearsal above if its returned items meet the stated limits.
+2. Show the preview before confirmation. Check the receipt and order history after approval. Use a disposable account for the allergen refusal and independent MCP checks.
+3. Confirm the public repository is accessible and was created after the brief unlock. Include the repository, application, and MCP URLs in the submission. Check the portal fields and attach only the evidence it requests.
+4. Include the README evaluation results and architecture document. Keep the 19/25, 1/4, and 3/4 runs separate. Explain the partial correction limitation and the optional features that are not implemented.
+5. Prepare the technical walkthrough. Explain confirmation IDs, the decision to ask versus act, and one measured evaluation failure. Record rehearsal results without tokens or private account data.
+6. Confirm the portal submission and judging access with the entrant. After judging, disable evaluation issuance according to the deployment runbook.

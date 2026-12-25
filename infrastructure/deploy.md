@@ -24,6 +24,17 @@ Groq shows openai/gpt-oss-20b limits of 10 RPM, 100 RPD, 8,000 TPM, and 200,000 
 
 The approved public repository is https://github.com/anand-das19/twiggy-genie on main. The GitHub API confirms creation on 23 December 2026 at 11:00:27 UTC. The private execution record confirms brief access on 22 December. Record the release SHA after publication.
 
+## Release candidate publication and recovery
+
+Keep automatic deployment off. Review the D2 and D3 source and test paths and the three release documents. Exclude private planning records, local diagnostics, environment files, and the dataset archive. Obtain owner approval before committing or publishing.
+
+1. Commit the approved D2 paths, then the D3 paths, then the three D5 documents. Push the reviewed series once. Verify the remote main SHA and record it.
+2. Confirm the production Neon branch and available recovery point. Keep the current app live. Set the migration shell to the approved TLS database connection. Run `npm run db:migrate` from the reviewed checkout. Verify migration 003 in the migration ledger and check the prior app readiness. Do not reseed existing production data.
+3. Deploy the exact published SHA to the existing Render Free service. Keep organizer access enabled for the approved judging window. Verify health, readiness, token issuance, MCP access, and a disposable confirmation flow. Record the deployed SHA.
+4. If migration fails, keep the prior release live and inspect the migration transaction. If deployment fails after migration, redeploy the prior verified SHA with migration 003 in place. The nullable column is compatible with the prior release. Verify readiness and account access. Do not drop the column or restore data without an approved recovery plan.
+
+The prior verified release recorded in the execution record is `2eb8b75bc995fe9decaa85fdf220ba1b67cac077`. Confirm the actual current deployment SHA before any rollback.
+
 ## Neon migration
 
 Confirm the existing Free project and target branch before writing. Use a migration credential with certificate verification. Run the commands from the repository root with the authorized local ZIP. Set `DATABASE_URL` in the migration shell to the intended Neon target and check the target before you run the commands.

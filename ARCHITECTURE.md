@@ -89,6 +89,14 @@ The model extracts the action, dish or cuisine, quantity, diet, allergens, budge
 
 The model does not make the final safety decision. Commerce code applies the user's saved diet and allergens, stricter turn limits, current cart total, quantity, restaurant status, ETA, and orderability at each operation. The cart is limited to one restaurant. User, cart, chat, confirmation, and order records are scoped to the authenticated account.
 
+## Active request state in the release candidate
+
+The candidate stores a bounded active request in the nullable `chats.active_request` column. Migration 003 adds this column. The chat store saves the state with the response and pending approval. Existing chat rows can have a null state.
+
+The engine retains request limits across turns. It compares explicit dish names and variants with current catalogue results. It accepts numbered choices only when the user gives a supported reference. Conflicting references require clarification. The model cannot authorize a cart selection by supplying a position alone.
+
+A short restaurant correction can produce a question instead of new suggestions. Ask for the full dish and restaurant name if this occurs. A question does not authorize an order. The candidate has local integration evidence and focused live extraction evidence. It has not been deployed by this verification.
+
 ## Deterministic safeguards
 
 - Diet and allergen rules are checked on search, cart edits, preview, and placement. A blocked item cannot enter the cart.
