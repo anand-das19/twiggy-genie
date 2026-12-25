@@ -48,6 +48,31 @@ export function knownAllergens(value: unknown): value is Allergen[] {
     value.every((entry) => typeof entry === "string" && validAllergens.has(entry));
 }
 
+const restaurantTimeZone = "Asia/Kolkata";
+const openingHoursPattern = /^(?:([01][0-9]|2[0-3]):([0-5][0-9]))-(?:([01][0-9]|2[0-3]):([0-5][0-9]))$/;
+
+/** The catalog uses one local daily interval, such as 10:00-23:00 or 18:00-02:00. */
+export function isRestaurantAvailable(
+  restaurant: { is_open: boolean; open_hours: string },
+  now: Date,
+): boolean {
+  if (!restaurant.is_open || !Number.isFinite(now.getTime())) return false;
+  const match = openingHoursPattern.exec(restaurant.open_hours);
+  if (!match) return false;
+  const [, openHour, openMinute, closeHour, closeMinute] = match;
+  const opensAt = Number(openHour) * 60 + Number(openMinute);
+  const closesAt = Number(closeHour) * 60 + Number(closeMinute);
+  if (opensAt === closesAt) return false;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: restaurantTimeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(now);
+  const local = new Map(parts.map(({ type, value }) => [type, value]));
+  const currentMinute = Number(local.get("hour")) * 60 + Number(local.get("minute"));
+  return closesAt > opensAt
+    ? currentMinute >= opensAt && currentMinute < closesAt
+    : currentMinute >= opensAt || currentMinute < closesAt;
+}
+
 export function foodBlock(
   isOpen: boolean,
   dish: { allergens: unknown; veg_type: unknown; jain_friendly: unknown },

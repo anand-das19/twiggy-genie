@@ -4,7 +4,7 @@ import { findRestaurant, getMenu, searchRestaurants, type DishRow, type Restaura
 import { ApiError } from "./errors.js";
 import type { Payloads } from "./payloads.js";
 import {
-  confirmationLifetimeMs, foodBlock, highValueThreshold, maxCartLines, maxCartTotal, maxEta,
+  confirmationLifetimeMs, foodBlock, highValueThreshold, isRestaurantAvailable, maxCartLines, maxCartTotal, maxEta,
   mergeConstraints, restrictions, travelMinutes,
 } from "./policy.js";
 import { profileColumns } from "./profile.js";
@@ -103,13 +103,14 @@ function nextRevision(revision: number): number {
   return revision + 1;
 }
 
-function cartDetails(profile: Profile, restaurant: RestaurantRow | null, dishes: CartDish[], constraints: Cart["constraints"]) {
+function cartDetails(profile: Profile, restaurant: RestaurantRow | null, dishes: CartDish[], constraints: Cart["constraints"], now: Date) {
   const items = dishes.map(({ dish_id, name, quantity, unit_price_inr }) => ({ dish_id, name, quantity, unit_price_inr }));
   const total = items.reduce((sum, line) => sum + line.quantity * line.unit_price_inr, 0);
   if (!restaurant || !dishes.length) return { items, total, eta: null, block: null };
   const eta = travelMinutes(profile, restaurant) + Math.max(...dishes.map((dish) => dish.prep_minutes));
   const limits = restrictions(profile, constraints);
-  const food = dishes.map((dish) => foodBlock(restaurant.is_open, dish, limits)).find((reason) => reason !== null);
+  const available = isRestaurantAvailable(restaurant, now);
+  const food = dishes.map((dish) => foodBlock(available, dish, limits)).find((reason) => reason !== null);
   const block = restaurant.city !== profile.city ? "NOT_FOUND" : food ??
     (total > limits.total ? "BUDGET_EXCEEDED" : eta > limits.eta ? "ETA_EXCEEDED" : null);
   return { items, total, eta, block } as const;
@@ -204,7 +205,7 @@ export function createCommerce({ connect, clock }: CommerceDependencies) {
       const items = [...lines.values()].sort((a, b) => a.dish_id.localeCompare(b.dish_id));
       const restaurant = items.length ? await findRestaurant(client, items[0].restaurant_id) : null;
       const constraints = items.length ? mergeConstraints(state.constraints, input.constraints) : {};
-      const details = cartDetails(profile, restaurant, items, constraints);
+      const details = cartDetails(profile, restaurant, items, constraints, clock());
       if (input.quantity > 0 && details.block) throw new ApiError(details.block);
 
       const changed = previousQuantity !== input.quantity || Boolean(input.replace_dish_id) ||
@@ -224,7 +225,7 @@ export function createCommerce({ connect, clock }: CommerceDependencies) {
       const state = await loadCart(client, userId);
       const dishes = await loadCartDishes(client, userId);
       const restaurant = state.restaurant_id ? await findRestaurant(client, state.restaurant_id) : null;
-      return cartPayload(state, cartDetails(profile, restaurant, dishes, state.constraints));
+      return cartPayload(state, cartDetails(profile, restaurant, dishes, state.constraints, clock()));
     }, "read");
   }
 
@@ -234,9 +235,9 @@ export function createCommerce({ connect, clock }: CommerceDependencies) {
       const state = await loadCart(client, userId, true);
       const dishes = await loadCartDishes(client, userId);
       const restaurant = state.restaurant_id ? await findRestaurant(client, state.restaurant_id) : null;
-      const details = cartDetails(profile, restaurant, dishes, state.constraints);
-      assertOrderable(state, details);
       const now = clock();
+      const details = cartDetails(profile, restaurant, dishes, state.constraints, now);
+      assertOrderable(state, details);
       const expires = new Date(now.getTime() + confirmationLifetimeMs);
       await invalidateConfirmations(client, userId, now);
       const { rows: [{ confirmation_id }] } = await client.query<{ confirmation_id: string }>(`
@@ -270,8 +271,8 @@ export function createCommerce({ connect, clock }: CommerceDependencies) {
           profile.revision !== confirmation.profile_revision) throw new ApiError("STALE_CART");
       const dishes = await loadCartDishes(client, userId);
       const restaurant = state.restaurant_id ? await findRestaurant(client, state.restaurant_id) : null;
-      const details = cartDetails(profile, restaurant, dishes, state.constraints);
       const now = clock();
+      const details = cartDetails(profile, restaurant, dishes, state.constraints, now);
       if (now >= confirmation.expires_at) throw new ApiError("CONFIRMATION_EXPIRED");
       if (details.total !== confirmation.total_inr) throw new ApiError("STALE_CART");
       const { restaurantId, eta } = assertOrderable(state, details);
@@ -311,9 +312,9 @@ export function createCommerce({ connect, clock }: CommerceDependencies) {
 
   const operations: { [Id in CommerceOperation]: (userId: string, input: Input<Id>) => Promise<CommerceResults[Id]> } = {
     searchRestaurants: (userId, input) => transaction(async (client) =>
-      searchRestaurants(client, requireProfile(await loadProfile(client, userId)), input), "read"),
+      searchRestaurants(client, requireProfile(await loadProfile(client, userId)), input, clock()), "read"),
     getMenu: (userId, input) => transaction(async (client) =>
-      getMenu(client, requireProfile(await loadProfile(client, userId)), input), "read"),
+      getMenu(client, requireProfile(await loadProfile(client, userId)), input, clock()), "read"),
     editCart, viewCart, previewOrder,
     placeOrder: async (userId, input) => (await placeOrder(userId, input)).order,
     trackOrder: (userId, { order_id }) => readOrder(userId, order_id),

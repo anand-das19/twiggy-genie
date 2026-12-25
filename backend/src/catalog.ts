@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "./errors.js";
 import type { Payloads } from "./payloads.js";
-import { foodBlock, knownAllergens, maxEta, mergeConstraints, restrictions, travelMinutes } from "./policy.js";
+import { foodBlock, isRestaurantAvailable, knownAllergens, maxEta, mergeConstraints, restrictions, travelMinutes } from "./policy.js";
 
 type Profile = Payloads["Profile"];
 type Restaurant = Payloads["Restaurant"];
@@ -37,7 +37,7 @@ export async function findRestaurant(client: PoolClient, restaurantId: string): 
   return restaurant;
 }
 
-export async function getMenu(client: PoolClient, profile: Profile, input: Payloads["MenuInput"]): Promise<Payloads["MenuResult"]> {
+export async function getMenu(client: PoolClient, profile: Profile, input: Payloads["MenuInput"], now: Date): Promise<Payloads["MenuResult"]> {
   const restaurant = await findRestaurant(client, input.restaurant_id);
   if (restaurant.city !== profile.city) throw new ApiError("NOT_FOUND");
   const { rows } = await client.query<DishRow>("SELECT * FROM dishes WHERE restaurant_id = $1 ORDER BY dish_id",
@@ -46,7 +46,8 @@ export async function getMenu(client: PoolClient, profile: Profile, input: Paylo
   const limits = restrictions(profile, input.constraints);
   return {
     restaurant: publicRestaurant(restaurant),
-    dishes: rows.map((dish) => publicDish(dish, travel + dish.prep_minutes, foodBlock(restaurant.is_open, dish, limits))),
+    dishes: rows.map((dish) => publicDish(dish, travel + dish.prep_minutes,
+      foodBlock(isRestaurantAvailable(restaurant, now), dish, limits))),
   };
 }
 
@@ -57,11 +58,11 @@ function compareCandidates(a: Candidate, b: Candidate): number {
     a.dish.eta_minutes - b.dish.eta_minutes || a.dish.dish_id.localeCompare(b.dish.dish_id);
 }
 
-export async function searchRestaurants(client: PoolClient, profile: Profile, input: Payloads["Search"]): Promise<SearchResult> {
+export async function searchRestaurants(client: PoolClient, profile: Profile, input: Payloads["Search"], now: Date): Promise<SearchResult> {
   const { rows } = await client.query<DishRow & { restaurant: RestaurantRow }>(`
     SELECT d.*, to_jsonb(r) AS restaurant
     FROM restaurants AS r JOIN dishes AS d USING (restaurant_id)
-    WHERE r.city = $1 AND r.is_open
+    WHERE r.city = $1
       AND ($2::text IS NULL OR lower(r.cuisine) = lower($2))
       AND ($3::text IS NULL OR strpos(lower(r.name), lower($3)) > 0 OR strpos(lower(d.name), lower($3)) > 0)
       AND r.rating >= $4 AND d.spice_level >= $5 AND d.unit_price_inr <= $6
@@ -76,7 +77,8 @@ export async function searchRestaurants(client: PoolClient, profile: Profile, in
 
   for (const row of rows) {
     const eta = travelMinutes(profile, row.restaurant) + row.prep_minutes;
-    if (row.unit_price_inr * quantity > limits.total || eta > etaLimit || foodBlock(true, row, limits)) continue;
+    if (row.unit_price_inr * quantity > limits.total || eta > etaLimit ||
+        foodBlock(isRestaurantAvailable(row.restaurant, now), row, limits)) continue;
     let match = matches.get(row.restaurant_id);
     if (!match) {
       match = { restaurant: publicRestaurant(row.restaurant), candidates: [] };

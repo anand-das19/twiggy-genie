@@ -48,10 +48,30 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  now = Date.parse("2027-01-01T12:00:00Z");
+  now = Date.parse("2027-01-01T06:00:00Z");
   commerce = createCommerce({ connect: () => database.connect(), clock });
   app = createApp({ clock, database }, { publicOrigin: origin, evalEnabled: false, logError: () => {} });
 });
+
+it("uses effective availability in catalogue and rejects a placement after closing", async () => {
+  const user = await account();
+  now = Date.parse("2027-01-01T17:30:00Z");
+  const closedMenu = await commerce.execute("getMenu", user, { restaurant_id: "R001" });
+  expect(closedMenu.dishes[0].blocked_reason).toBe("RESTAURANT_CLOSED");
+  const closedSearch = await commerce.execute("searchRestaurants", user, { query: "Chaat Hub 1" });
+  expect(closedSearch.matches.some(({ restaurant }) => restaurant.restaurant_id === "R001")).toBe(false);
+  await expect(commerce.execute("editCart", user, { dish_id: "D0001", quantity: 1 }))
+    .rejects.toMatchObject({ code: "RESTAURANT_CLOSED" });
+
+  now = Date.parse("2027-01-01T17:29:59Z");
+  await commerce.execute("editCart", user, { dish_id: "D9700", quantity: 1 });
+  const preview = await commerce.execute("previewOrder", user, {});
+  now = Date.parse("2027-01-01T17:30:00Z");
+  await expect(commerce.execute("placeOrder", user, { confirmation_id: preview.confirmation_id }))
+    .rejects.toMatchObject({ code: "RESTAURANT_CLOSED" });
+  const { rows: [{ count }] } = await database.query("SELECT count(*)::int FROM orders WHERE user_id = $1", [user.user_id]);
+  expect(count).toBe(0);
+}, 15_000);
 
 afterEach(async () => {
   if (!createdUsers.length) return;
