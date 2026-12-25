@@ -65,7 +65,11 @@ export const processProviderLimiter = createProviderLimiter()
 
 function serializeGroqSchema(schema: ModelRequest['responseSchema']): string {
   // Groq rejects uniqueItems. The original schema still checks uniqueness locally.
-  return JSON.stringify(schema ?? {}, (key, value) => key === 'uniqueItems' ? undefined : value)
+  const projected = { ...schema }
+  if (projected.properties && typeof projected.properties === 'object') {
+    projected.required = Object.keys(projected.properties)
+  }
+  return JSON.stringify(projected, (key, value) => key === 'uniqueItems' ? undefined : value)
 }
 
 export function estimateInputTokens(request: ModelRequest): number {

@@ -73,7 +73,12 @@ export function cartConstraints(intent: Intent): Payloads['Constraints'] {
 }
 
 export function resolveCartLine(cart: Payloads['Cart'], intent: Intent): Payloads['Line'] | undefined {
-  if (intent.selected_item !== null) return cart.items[intent.selected_item - 1]
+  if (intent.selected_item !== null) {
+    const line = cart.items[intent.selected_item - 1]
+    if (!line || !intent.query) return line
+    const query = intent.query.toLowerCase()
+    return line.name.toLowerCase().includes(query) ? line : undefined
+  }
   const query = intent.query?.toLowerCase()
   if (!query) return undefined
   const exact = cart.items.filter((item) => item.name.toLowerCase() === query)

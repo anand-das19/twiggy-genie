@@ -30,6 +30,7 @@ export interface ChatState {
   chat_id: string
   last_result: Payloads['ChatResult'] | null
   pending: PendingApproval | null
+  active_request?: unknown
 }
 
 export type ChatClaim =
@@ -42,6 +43,7 @@ export interface ChatStore {
     lease: string,
     result: Payloads['ChatResult'],
     pending: PendingApproval | null,
+    activeRequest?: import('./active-request.js').ActiveRequest | null,
   ): Promise<Payloads['ChatResult']>
   abandon(lease: string): Promise<void>
 }

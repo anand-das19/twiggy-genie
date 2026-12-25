@@ -18,11 +18,13 @@ export interface Intent {
   min_rating: number | null
   spice: number | null
   max_eta: number | null
+  restaurant?: string | null
+  quoted_price_inr?: number | null
 }
 
 const { Allergen, Search, SearchResult, Constraints, Cart } = contracts.$defs
 export const searchQueryLimit = Search.properties.query.maxLength
-const maxSelections = Math.max(
+export const maxSelections = Math.max(
   Cart.properties.items.maxItems,
   SearchResult.properties.matches.maxItems
     * SearchResult.properties.matches.items.properties.dishes.maxItems,
@@ -44,13 +46,15 @@ const properties = {
   min_rating: nullable(Search.properties.min_rating),
   spice: nullable(Search.properties.spice),
   max_eta: nullable(Search.properties.max_eta),
+  restaurant: nullable({ type: 'string', minLength: 1, maxLength: 96 }),
+  quoted_price_inr: nullable({ type: 'integer', minimum: 1, maximum: 50000 }),
 } satisfies Record<keyof Intent, object>
 
 export const intentSchema = {
   type: 'object',
   additionalProperties: false,
   properties,
-  required: Object.keys(properties),
+  required: Object.keys(properties).filter((name) => name !== 'restaurant' && name !== 'quoted_price_inr'),
 }
 
 const validate = new Ajv2020({ ownProperties: true }).compile<Intent>(intentSchema)

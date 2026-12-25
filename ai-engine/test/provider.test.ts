@@ -90,6 +90,7 @@ describe('provider contract and quota', () => {
       response_format: { type: 'json_schema', json_schema: { strict: true } },
     })
     const expectedSchema = structuredClone(intentSchema)
+    expectedSchema.required = Object.keys(expectedSchema.properties)
     const [allergenArray] = expectedSchema.properties.allergens.anyOf
     expect(Reflect.deleteProperty(allergenArray, 'uniqueItems')).toBe(true)
     expect(body.response_format.json_schema.schema).toEqual(expectedSchema)

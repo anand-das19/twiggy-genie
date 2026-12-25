@@ -92,7 +92,7 @@ export function createInMemoryChatStore(clock: Clock = Date.now): ChatStore {
       return { kind: 'claimed', lease: lease.id, state: structuredClone(chat.state) }
     },
 
-    async finish(leaseId, result, pending) {
+    async finish(leaseId, result, pending, activeRequest) {
       const lease = leases.get(leaseId)
       if (!lease || lease.expiresAt <= clock()) {
         if (lease) {
@@ -115,6 +115,7 @@ export function createInMemoryChatStore(clock: Clock = Date.now): ChatStore {
       lease.turn.result = structuredClone(result)
       chat.state.last_result = lease.turn.result
       chat.state.pending = structuredClone(pending)
+      if (activeRequest !== undefined) chat.state.active_request = structuredClone(activeRequest)
       clearLease(lease, false)
       return structuredClone(lease.turn.result)
     },

@@ -61,7 +61,9 @@ describe('retrieval', () => {
   it('treats generic spicy food as a preference and keeps all applicable restrictions', async () => {
     const text = 'Find something spicy under 300 within 30 minutes, no peanuts, vegetarian.'
     const intent = { ...dosaIntent, action: 'search', query: 'spicy vegetarian dish', spice: 5, diet: 'veg', allergens: ['peanut'], budget_inr: 300, max_eta: 30 }
-    const { result, call } = mockTurn(text, intent)
+    const { result, call } = mockTurn(text, intent, {
+      matches: [{ ...exampleMatch, dishes: [{ ...exampleDish, unit_price_inr: 250 }] }],
+    })
     await expect(result).resolves.toMatchObject({ kind: 'suggestions', intent: { query: null, spice: null } })
     expect(call).toHaveBeenCalledExactlyOnceWith('search_restaurants', {
       quantity: 1, max_eta: 30,

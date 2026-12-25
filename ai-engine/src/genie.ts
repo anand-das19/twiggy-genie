@@ -1,7 +1,10 @@
 import { startDeadline, waitFor } from './deadline.js'
 import { parseFallback } from './fallback.js'
+import { readActiveRequest } from './active-request.js'
+import type { ActiveRequest } from './active-request.js'
 import { InvalidIntentError, parseIntent } from './intent.js'
 import type { Model } from './model.js'
+import type { Intent } from './intent.js'
 import {
   approvalAction, assertLeaseActive, cartConstraints, createTurnTools, isChatTurn,
   isCurrentPreview, isHighValue, leaseDurationMs, matchApproval, resolveCartLine, sameCart,
@@ -21,7 +24,7 @@ import {
 type ChatResult = Payloads['ChatResult']
 type Cart = Payloads['Cart']
 type TurnTools = ReturnType<typeof createTurnTools>
-type CartToolName = 'view_cart' | 'search_restaurants' | 'add_to_cart' | 'preview_order'
+type CartToolName = 'view_cart' | 'search_restaurants' | 'get_menu' | 'add_to_cart' | 'preview_order'
 type CartTools = {
   call<Name extends CartToolName>(name: Name, input: ToolPayloads[Name]['input']): Promise<ToolPayloads[Name]['output']>
 }
@@ -80,6 +83,37 @@ async function previewCart(tools: CartTools, cart: Cart, clock: Clock, limits: P
   }
 }
 
+async function requestCartConflict(
+  cart: Cart, intent: Intent, constraints: Payloads['Constraints'],
+  getMenu: (input: Payloads['MenuInput']) => Promise<Payloads['MenuResult']>,
+): Promise<Outcome | undefined> {
+  if (!cart.restaurant_id || !cart.items.length) return undefined
+  const query = intent.query?.toLowerCase()
+  if (intent.action === 'preview' && query && !cart.items.some(line => line.name.toLowerCase().includes(query))) {
+    return question('The requested dish is not in the current cart. Please choose the dish before requesting a preview.')
+  }
+  if (intent.action === 'preview' && query && intent.quantity !== null
+    && cart.items.some(line => line.name.toLowerCase().includes(query) && line.quantity !== intent.quantity)) {
+    return question('The cart quantity differs from the active request. Please set the quantity before preview.')
+  }
+  if (!intent.restaurant && intent.quoted_price_inr == null && intent.spice === null && intent.min_rating === null && intent.diet === null && !intent.allergens?.length) return undefined
+  const menu = await getMenu({ restaurant_id: cart.restaurant_id, constraints })
+  if (intent.min_rating !== null && menu.restaurant.rating < intent.min_rating) {
+    return question('The restaurant no longer meets the requested rating. Please select another restaurant.')
+  }
+  if (intent.restaurant && menu.restaurant.name.toLowerCase() !== intent.restaurant.toLowerCase()) {
+    return question('The cart has a different restaurant. Please choose which item to replace or remove.')
+  }
+  const invalid = cart.items.some(line => {
+    const dish = menu.dishes.find(item => item.dish_id === line.dish_id)
+    return !dish || !dish.allowed || dish.unit_price_inr !== line.unit_price_inr
+      || (intent.spice !== null && dish.spice_level < intent.spice)
+      || (constraints.max_eta_minutes !== undefined && dish.eta_minutes > constraints.max_eta_minutes)
+      || (intent.quoted_price_inr != null && dish.name.toLowerCase() === intent.query?.toLowerCase() && dish.unit_price_inr !== intent.quoted_price_inr)
+  })
+  if (invalid) return question('The current cart does not meet the active request. Please change or remove the conflicting item.')
+}
+
 async function confirmTurn(
   tools: TurnTools,
   state: ChatState,
@@ -120,13 +154,23 @@ async function handleMessage(
   text: string,
   profile: SavedRestrictions,
   clock: Clock,
+  activeRequest: ActiveRequest | null,
+  saveRequest: (request: ActiveRequest) => void,
 ): Promise<Outcome> {
   const cart = await tools.call('view_cart', {})
+  const menus = new Map<string, Promise<Payloads['MenuResult']>>()
+  const getMenu = (input: Payloads['MenuInput']) => {
+    const key = JSON.stringify(input)
+    if (!menus.has(key)) menus.set(key, tools.call('get_menu', input))
+    return menus.get(key)!
+  }
   const result = await runIntentTurn({ model, tools }, {
     text,
     profile,
     cart,
     previousMatches: state.last_result?.matches ?? [],
+    activeRequest, saveRequest, now: clock(),
+    getMenu,
   })
   const { intent, constraints } = result
   const priorCart = state.last_result?.cart
@@ -143,6 +187,10 @@ async function handleMessage(
       return { kind: 'suggestions', message: 'Choose a dish from these results.', matches: result.matches }
     case 'selection': {
       if (result.dish.dish_id === result.replaceDishId) return question('Which different dish do you want instead?')
+      if (intent.action === 'add') {
+        const conflict = await requestCartConflict(cart, intent, constraints, getMenu)
+        if (conflict) return conflict
+      }
       const currentLine = cart.items.find((line) => line.dish_id === result.dish.dish_id)
       const quantity = intent.action === 'add' && intent.quantity === null && currentLine
         ? currentLine.quantity
@@ -157,6 +205,8 @@ async function handleMessage(
       if (intent.action === 'swap') return showCart(updated)
       const persisted = await tools.call('view_cart', {})
       if (!sameCart(updated, persisted)) return refusal('The cart changed. Check the cart before you request a preview.')
+      const conflict = await requestCartConflict(persisted, intent, constraints, getMenu)
+      if (conflict) return conflict
       return previewCart(tools, persisted, clock, constraints)
     }
     case 'intent':
@@ -165,9 +215,8 @@ async function handleMessage(
         return { kind: 'message', message: 'Open the order screen to cancel an order.' }
       }
       if (intent.action === 'preview') {
-        if ((intent.diet !== null && intent.diet !== 'any') || intent.allergens?.length) {
-          return question('Which dish do you want with these food restrictions?')
-        }
+        const conflict = await requestCartConflict(cart, intent, constraints, getMenu)
+        if (conflict) return conflict
         return previewCart(tools, cart, clock, constraints)
       }
       if (intent.action === 'remove' || intent.action === 'set_quantity') {
@@ -175,6 +224,10 @@ async function handleMessage(
         if (!line) return question('Which cart item do you want to change?')
         const quantity = intent.action === 'remove' ? 0 : intent.quantity
         if (quantity === null) return question('What quantity do you want for this item?')
+        if (intent.action === 'set_quantity') {
+          const conflict = await requestCartConflict(cart, intent, constraints, getMenu)
+          if (conflict) return conflict
+        }
         const updated = await tools.call('add_to_cart', {
           dish_id: line.dish_id,
           quantity,
@@ -228,6 +281,7 @@ export function createGenie({
     })
     if (claim.kind === 'replay') return claim.result
     const { state, lease } = claim
+    let activeRequest = readActiveRequest(state.active_request)
     const assertActive = () => {
       signal.throwIfAborted()
       assertLeaseActive(clock(), expiresAt, auth.request_id)
@@ -275,12 +329,18 @@ export function createGenie({
       let closeFailed = false
       try {
         assertActive()
-        if (action !== null) {
+        if (state.active_request != null && !activeRequest && !/\b(start over|new request|forget that)\b/i.test(turn.text ?? '')) {
+          throw new PortError({ code: 'CONFLICT', message: 'The saved request is invalid. Please start over.', request_id: auth.request_id })
+        }
+        if (action === null && /^\s*(?:start over|new request|forget that)[.!]?\s*$/i.test(turn.text ?? '')) {
+          activeRequest = null
+          outcome = { kind: 'message', message: 'The active request is cleared. What would you like?' }
+        } else if (action !== null) {
           outcome = await confirmTurn(tools, state, turn, action, clock)
         } else {
           const profile = loadProfile ? await waitFor(loadProfile(auth), signal) : defaultRestrictions
           outcome = profile && turn.text !== undefined
-            ? await handleMessage(tools, captureUsage, state, turn.text, profile, clock)
+            ? await handleMessage(tools, captureUsage, state, turn.text, profile, clock, activeRequest, (request) => { activeRequest = request })
             : refusal('Save your profile before you use the cart.')
         }
       } catch (error) {
@@ -301,6 +361,13 @@ export function createGenie({
       if (closeFailed && outcome.kind !== 'order') {
         outcome = refusal('The tool connection ended. Ask to view the current cart or request a new preview.')
       }
+      if (action !== null && activeRequest && (action === 'cancel_preview' || !outcome.pending)) {
+        activeRequest.options = []
+        activeRequest.selection_expires_at = null
+      }
+      if (resultMode === 'degraded' && outcome.kind === 'question') {
+        outcome.message = 'Genie could not extract this request. Please give the dish, restaurant, and quantity in one short message. Your active limits still apply.'
+      }
       assertActive()
       return await waitFor(chatStore.finish(lease, {
         chat_id: state.chat_id,
@@ -314,7 +381,7 @@ export function createGenie({
         matches: outcome.matches ?? [],
         trace: tools.trace,
         usage,
-      }, outcome.pending ?? null), signal)
+      }, outcome.pending ?? null, outcome.kind === 'order' ? null : activeRequest), signal)
     } catch (error) {
       const abandon = chatStore.abandon(lease)
       if (!signal.aborted) {
