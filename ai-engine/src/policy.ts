@@ -4,7 +4,7 @@ import contracts from '../../contracts/schemas.json' with { type: 'json' }
 import { waitFor } from './deadline.js'
 import type { Intent } from './intent.js'
 import { PortError } from './ports.js'
-import type { ChatState, Payloads, PendingApproval, ToolClient, ToolName, ToolPayloads } from './ports.js'
+import type { ChatState, Payloads, PendingApproval, ToolClient, ToolName, ToolOutput, ToolPayloads } from './ports.js'
 
 export const leaseDurationMs = 25_000
 export const maxToolCalls = contracts.$defs.ChatResult.properties.trace.maxItems
@@ -44,6 +44,9 @@ export function sameCart(first: Payloads['Cart'], second: Payloads['Cart']): boo
     && first.restaurant_id === second.restaurant_id
     && first.total_inr === second.total_inr
     && first.eta_minutes === second.eta_minutes
+    && first.items.length === second.items.length
+    && first.items.every((line, i) => line.dish_id === second.items[i].dish_id
+      && line.quantity === second.items[i].quantity && line.unit_price_inr === second.items[i].unit_price_inr)
 }
 
 type Approval = { preview: Payloads['Preview']; stage: PendingApproval['stage'] }
@@ -98,6 +101,7 @@ export class ToolFailure extends Error {
 }
 
 const toolMessages: Partial<Record<Payloads['Error']['error']['code'], string>> = {
+  ORDER_LOCKED: 'This order can no longer be cancelled.',
   PROFILE_REQUIRED: 'Save your profile before you use the cart.',
   DIET_BLOCKED: 'The dish does not meet your diet restrictions.',
   ALLERGEN_BLOCKED: 'The dish contains an allergen you exclude.',
@@ -144,7 +148,7 @@ export function createTurnTools(open: () => Promise<ToolClient>, assertActive: (
       }
       const entry: Payloads['ChatResult']['trace'][number] = { tool: name, outcome: 'error' }
       trace.push(entry)
-      let output: ToolPayloads[Name]['output']
+      let output: ToolOutput<Name>
       try {
         const pending = client.call(name, input)
         output = await (signal ? waitFor(pending, signal) : pending)

@@ -48,7 +48,9 @@ export function knownAllergens(value: unknown): value is Allergen[] {
     value.every((entry) => typeof entry === "string" && validAllergens.has(entry));
 }
 
-const restaurantTimeZone = "Asia/Kolkata";
+const restaurantClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
 const openingHoursPattern = /^(?:([01][0-9]|2[0-3]):([0-5][0-9]))-(?:([01][0-9]|2[0-3]):([0-5][0-9]))$/;
 
 /** The catalog uses one local daily interval, such as 10:00-23:00 or 18:00-02:00. */
@@ -63,9 +65,7 @@ export function isRestaurantAvailable(
   const opensAt = Number(openHour) * 60 + Number(openMinute);
   const closesAt = Number(closeHour) * 60 + Number(closeMinute);
   if (opensAt === closesAt) return false;
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: restaurantTimeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(now);
+  const parts = restaurantClock.formatToParts(now);
   const local = new Map(parts.map(({ type, value }) => [type, value]));
   const currentMinute = Number(local.get("hour")) * 60 + Number(local.get("minute"));
   return closesAt > opensAt
@@ -73,18 +73,36 @@ export function isRestaurantAvailable(
     : currentMinute >= opensAt || currentMinute < closesAt;
 }
 
-export function foodBlock(
+export function foodBlocks(
   isOpen: boolean,
   dish: { allergens: unknown; veg_type: unknown; jain_friendly: unknown },
   limits: ReturnType<typeof restrictions>,
-): FoodBlock | null {
-  if (!isOpen) return "RESTAURANT_CLOSED";
+): FoodBlock[] {
+  const blocks: FoodBlock[] = [];
+  if (!isOpen) blocks.push("RESTAURANT_CLOSED");
   const { allergens, veg_type, jain_friendly } = dish;
   if (!knownAllergens(allergens) || (veg_type !== "veg" && veg_type !== "egg" && veg_type !== "nonveg") ||
-      typeof jain_friendly !== "boolean") return "UNKNOWN_FOOD_DATA";
-  if (allergens.some((allergen) => limits.allergens.has(allergen))) return "ALLERGEN_BLOCKED";
+      typeof jain_friendly !== "boolean") {
+    blocks.push("UNKNOWN_FOOD_DATA");
+    return blocks;
+  }
+  if (allergens.some((allergen) => limits.allergens.has(allergen))) blocks.push("ALLERGEN_BLOCKED");
   const dishRank = veg_type === "veg" ? (jain_friendly ? 3 : 2) : veg_type === "egg" ? 1 : 0;
-  return dishRank < dietRank[limits.diet] ? "DIET_BLOCKED" : null;
+  if (dishRank < dietRank[limits.diet]) blocks.push("DIET_BLOCKED");
+  return blocks;
+}
+
+export function foodBlock(...args: Parameters<typeof foodBlocks>): FoodBlock | null {
+  return foodBlocks(...args).at(0) ?? null;
+}
+
+export type OrderLimitBlock = "BUDGET_EXCEEDED" | "ETA_EXCEEDED";
+
+export function orderLimitBlocks(total: number, eta: number, limits: { total: number; eta: number }): OrderLimitBlock[] {
+  const blocks: OrderLimitBlock[] = [];
+  if (total > limits.total) blocks.push("BUDGET_EXCEEDED");
+  if (eta > limits.eta) blocks.push("ETA_EXCEEDED");
+  return blocks;
 }
 
 interface Coordinates { lat: number; lng: number }

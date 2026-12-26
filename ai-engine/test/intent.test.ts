@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { parseFallback } from '../src/fallback.js'
 import { intentSchema, InvalidIntentError, parseIntent } from '../src/intent.js'
 import type { Intent } from '../src/intent.js'
-import type { Payloads } from '../src/ports.js'
+import type { Payloads, ToolOutput } from '../src/ports.js'
 import { buildIntentPrompt } from '../src/prompt.js'
 import { runIntentTurn } from '../src/retrieval.js'
 import { createFixtureModel, dosaIntent, fixtures } from './fakes.js'
@@ -13,7 +13,8 @@ const usage = { input_tokens: 0, output_tokens: 0 }
 
 type Turn = Parameters<typeof runIntentTurn>[1]
 
-function mockTurn(text: string, intent: unknown, searchResult = fixtures.SearchResult, options: Partial<Turn> = {}) {
+function mockTurn(text: string, intent: unknown,
+  searchResult: ToolOutput<'search_restaurants'> = fixtures.SearchResult, options: Partial<Turn> = {}) {
   const input = { text, profile: fixtures.Profile, ...options }
   const prompt = buildIntentPrompt(input.text, {
     suggestionCount: input.previousMatches?.flatMap((match) => match.dishes).length ?? 0,
@@ -191,19 +192,29 @@ describe('retrieval', () => {
   it('uses one model call and one search and returns the dish ID from the tool', async () => {
     const intent: Intent = { ...dosaIntent, min_rating: 4, spice: 3, max_eta: 30 }
     const { result, call, complete } = mockTurn(fixtures.ChatTurn.text, intent)
-    await expect(result).resolves.toMatchObject({ kind: 'selection', dish: { dish_id: 'D0001' }, intent, usage })
+    await expect(result).resolves.toMatchObject({ kind: 'selection', dish: { dish_id: 'D0001' }, intent: { ...intent, max_eta: null }, usage })
     expect(complete).toHaveBeenCalledExactlyOnceWith({
       prompt: expect.any(String),
-      responseSchema: intentSchema,
+      responseSchema: { ...intentSchema, properties: { ...intentSchema.properties, selected_item: { type: 'null' } } },
     })
     expect(call).toHaveBeenCalledExactlyOnceWith('search_restaurants', {
       query: 'dosa',
       quantity: 1,
       min_rating: 4,
       spice: 3,
-      max_eta: 30,
-      constraints: { diet: 'veg', exclude_allergens: ['peanut'], max_total_inr: 400, max_eta_minutes: 30 },
+      constraints: { diet: 'veg', exclude_allergens: ['peanut'], max_total_inr: 400 },
     })
+  })
+
+  it.each([
+    ['Add the INR 320 one from Garden Cafe 57.', { type: 'null' }],
+    ['Please add option 2.', intentSchema.properties.selected_item],
+  ])('constrains the provider position slot for %s', async (text, selectedItemSchema) => {
+    const { result, complete } = mockTurn(text, { ...dosaIntent, query: null })
+    await result
+    expect(complete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      responseSchema: expect.objectContaining({ properties: expect.objectContaining({ selected_item: selectedItemSchema }) }),
+    }))
   })
 
   it.each([
@@ -307,9 +318,59 @@ describe('retrieval', () => {
     const { result, call } = mockTurn('Find a dosa.', dosaIntent, { matches: [] })
     await expect(result).resolves.toMatchObject({
       kind: 'question',
-      message: 'No dish meets your request and current limits. What other dish do you want?',
+      message: 'No eligible dish matched this request. Try another dish.',
     })
     expect(call).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a scoped search neutral when search metadata is absent', async () => {
+    const closed = { ...exampleMatch.restaurant, is_open: false }
+    const getMenu = vi.fn(async () => ({ restaurant: closed, dishes: [] }))
+    const { result } = mockTurn(`Find dosa from ${closed.name}.`, {
+      ...dosaIntent, action: 'search', query: 'dosa', restaurant: closed.name,
+    }, { matches: [] }, { previousMatches: [exampleMatch], getMenu })
+    await expect(result).resolves.toMatchObject({
+      kind: 'question', message: 'No eligible dish matched this request. Try another dish.',
+    })
+    expect(getMenu).not.toHaveBeenCalled()
+  })
+
+  it('does not attribute city-wide rejection counts to a named restaurant', async () => {
+    const getMenu = vi.fn(async () => ({ restaurant: exampleMatch.restaurant, dishes: [exampleDish] }))
+    const { result } = mockTurn(`Find dosa from ${exampleMatch.restaurant.name} under INR 100.`, {
+      ...dosaIntent, action: 'search', query: 'dosa', restaurant: exampleMatch.restaurant.name,
+    }, { matches: [], diagnostics: { candidate_count: 1, eligible_count: 0, rejected_count: 1,
+      multiple_restriction_count: 0, rejected_counts: { BUDGET_EXCEEDED: 1 } } },
+    { previousMatches: [exampleMatch], getMenu })
+    await expect(result).resolves.toMatchObject({
+      kind: 'question', message: 'No eligible dish matched this request. Try another dish.',
+    })
+    expect(getMenu).not.toHaveBeenCalled()
+  })
+
+  it('explains authoritative rejections without another model or tool call', async () => {
+    const { result, complete, call } = mockTurn('Find dosa.', { ...dosaIntent, action: 'search' }, {
+      matches: [],
+      diagnostics: { candidate_count: 1, eligible_count: 0, rejected_count: 1,
+        multiple_restriction_count: 1, rejected_counts: { RESTAURANT_CLOSED: 1, DIET_BLOCKED: 1 } },
+    })
+    await expect(result).resolves.toMatchObject({
+      kind: 'question',
+      message: expect.stringMatching(/restaurant closures and dietary restrictions.*more than one reason/i),
+    })
+    expect(complete).toHaveBeenCalledTimes(1)
+    expect(call).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the result neutral when local safeguards remove candidates returned by search', async () => {
+    const { result } = mockTurn('Find dosa.', { ...dosaIntent, action: 'search' }, {
+      matches: [{ ...exampleMatch, dishes: [{ ...exampleDish, allergens: ['peanut'] }] }],
+      diagnostics: { candidate_count: 0, eligible_count: 0, rejected_count: 0,
+        multiple_restriction_count: 0, rejected_counts: {} },
+    })
+    await expect(result).resolves.toMatchObject({
+      kind: 'question', message: 'No eligible dish matched this request. Try another dish.',
+    })
   })
 
   it('asks the user to choose when a cart request has multiple suitable dishes', async () => {
@@ -352,8 +413,8 @@ describe('retrieval', () => {
     })
     await expect(result).resolves.toMatchObject({ kind: 'suggestions' })
     const [{ prompt }] = complete.mock.calls[0]
-    expect(prompt).toContain('"suggestion_count":1')
-    expect(prompt).toContain('"cart_line_count":1')
+    expect(prompt).not.toContain('suggestion_count')
+    expect(prompt).not.toContain('cart_line_count')
     for (const privateValue of [instruction, planted.dish_id, profile.address, profile.access_token, 'place_order']) {
       expect(prompt).not.toContain(privateValue)
     }

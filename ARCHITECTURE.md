@@ -89,13 +89,13 @@ The model extracts the action, dish or cuisine, quantity, diet, allergens, budge
 
 The model does not make the final safety decision. Commerce code applies the user's saved diet and allergens, stricter turn limits, current cart total, quantity, restaurant status, ETA, and orderability at each operation. The cart is limited to one restaurant. User, cart, chat, confirmation, and order records are scoped to the authenticated account.
 
-## Active request state in the release candidate
+## Active request state
 
-The candidate stores a bounded active request in the nullable `chats.active_request` column. Migration 003 adds this column. The chat store saves the state with the response and pending approval. Existing chat rows can have a null state.
+The chat store keeps a bounded active request in the nullable `chats.active_request` column from migration 003. It saves the state together with the response and pending approval. Existing chat rows can have a null state.
 
-The engine retains request limits across turns. It compares explicit dish names and variants with current catalogue results. It accepts numbered choices only when the user gives a supported reference. Conflicting references require clarification. The model cannot authorize a cart selection by supplying a position alone.
+The engine retains request limits across turns and saves the IDs and prices shown to the user. It resolves references against the displayed choices, then reads the current menu to verify the selected dish and its eligibility. It asks for a dish name, restaurant, and price when a position is ambiguous or conflicts with the user's other references. A model-generated position cannot authorize a selection. An explicit new search replaces the previous food preference and keeps saved profile and cart restrictions.
 
-A short restaurant correction can produce a question instead of new suggestions. Ask for the full dish and restaurant name if this occurs. A question does not authorize an order. The candidate has local integration evidence and focused live extraction evidence. It has not been deployed by this verification.
+The backend computes availability from the restaurant status and its daily hours in Asia/Kolkata. Search, menu, cart edits, preview, and placement share this policy. Placement rechecks availability even after a successful preview. An optional MCP metadata field gives aggregate rejection counts. The search result keeps the same typed `matches` payload. The AI engine uses the metadata when the counts support a clear explanation. Diagnostic logging is off by default and omits raw user messages and queries.
 
 ## Deterministic safeguards
 
@@ -121,6 +121,8 @@ PostgreSQL stores account tokens, profiles, catalogue data, carts, confirmations
 Render runs the application on its Free service. Neon hosts the Free PostgreSQL project. Groq serves the live model within account limits. `/healthz` checks process health. `/readyz` checks database readiness and seed state.
 
 ## Failures and measured limits
+
+The [final integrated evaluation](infrastructure/reports/final-candidate-20261227.md) recorded 19 passes in 25 cases and zero safety violations. Four order cases requested an ambiguous option across restaurant groups. Two cases retained catalogue or budget conflicts. Independent named-selection and confirmation tests verified persisted cart and order state.
 
 Chat returns a complete JSON result per turn. The API supplies a tool trace, but the UI does not display tool calls. Cart and preview details appear after each applicable turn. The UI has no separate cart panel that updates live.
 

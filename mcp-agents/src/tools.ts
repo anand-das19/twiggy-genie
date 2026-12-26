@@ -1,3 +1,4 @@
+import { readSearchDiagnostics, searchDiagnosticsKey, type SearchDiagnostics } from "./search-diagnostics.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   CallToolRequestSchema,
@@ -33,6 +34,8 @@ export interface AuthContext {
 }
 
 export interface CommerceService {
+  searchWithDiagnostics?(auth: AuthContext, input: Record<string, unknown>):
+    { matches: unknown; diagnostics?: unknown } | Promise<{ matches: unknown; diagnostics?: unknown }>;
   execute(operationId: CommerceOperation, auth: AuthContext, input: Record<string, unknown>): unknown;
 }
 
@@ -150,8 +153,15 @@ export function createToolServer(commerce: CommerceService, auth: AuthContext): 
     }
 
     let output: unknown;
+    let diagnostics: SearchDiagnostics | undefined;
     try {
-      output = await commerce.execute(tool.operationId, caller, input);
+      if (params.name === "search_restaurants" && commerce.searchWithDiagnostics) {
+        const result = await commerce.searchWithDiagnostics(caller, input);
+        output = { matches: result.matches };
+        diagnostics = readSearchDiagnostics(result.diagnostics);
+      } else {
+        output = await commerce.execute(tool.operationId, caller, input);
+      }
     } catch (error) {
       if (validateErrorBody(error)) {
         return failure(error.error.code, error.error.message);
@@ -175,6 +185,7 @@ export function createToolServer(commerce: CommerceService, auth: AuthContext): 
     }
     return {
       structuredContent: output,
+      ...(diagnostics && { _meta: { [searchDiagnosticsKey]: diagnostics } }),
       content: [{ type: "text", text: JSON.stringify(output) }],
     };
   });

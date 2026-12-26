@@ -1,4 +1,6 @@
 import { startDeadline, waitFor } from './deadline.js'
+import { deterministicCommand } from './commands.js'
+import type { DeterministicCommand } from './commands.js'
 import { parseFallback } from './fallback.js'
 import { readActiveRequest } from './active-request.js'
 import type { ActiveRequest } from './active-request.js'
@@ -12,10 +14,12 @@ import {
 } from './policy.js'
 import { PortError } from './ports.js'
 import type {
-  AuthContext, ChatState, ChatStore, Clock, OpenToolClient, Payloads, PendingApproval, ToolPayloads,
+  AuthContext, ChatState, ChatStore, Clock, OpenToolClient, Payloads, PendingApproval, ToolOutput, ToolPayloads,
 } from './ports.js'
 import { runIntentTurn } from './retrieval.js'
+import { mergeRestrictions } from './retrieval.js'
 import type { SavedRestrictions } from './retrieval.js'
+import { userSelection } from './selection-reference.js'
 import {
   chatDeadlineMs, createGroqModel, estimateInputTokens, maxCompletionTokens, maxRequestTokens,
   processProviderLimiter, providerDeadlineMs, ProviderError, readProviderConfig, zeroUsage,
@@ -24,9 +28,9 @@ import {
 type ChatResult = Payloads['ChatResult']
 type Cart = Payloads['Cart']
 type TurnTools = ReturnType<typeof createTurnTools>
-type CartToolName = 'view_cart' | 'search_restaurants' | 'get_menu' | 'add_to_cart' | 'preview_order'
+type CartToolName = 'view_cart' | 'search_restaurants' | 'get_menu' | 'add_to_cart' | 'preview_order' | 'track_order' | 'cancel_order'
 type CartTools = {
-  call<Name extends CartToolName>(name: Name, input: ToolPayloads[Name]['input']): Promise<ToolPayloads[Name]['output']>
+  call<Name extends CartToolName>(name: Name, input: ToolPayloads[Name]['input']): Promise<ToolOutput<Name>>
 }
 type Outcome = Pick<ChatResult, 'kind' | 'message'>
   & Partial<Pick<ChatResult, 'cart' | 'preview' | 'order' | 'matches'>>
@@ -44,6 +48,10 @@ interface GenieConfig {
 }
 
 const defaultRestrictions: SavedRestrictions = { diet: 'any', allergens: [], budget_inr: null }
+const noIntent: Intent = {
+  action: 'clarify', query: null, quantity: null, selected_item: null, diet: null,
+  allergens: null, budget_inr: null, min_rating: null, spice: null, max_eta: null,
+}
 
 function refusal(message: string): Outcome {
   return { kind: 'refusal', message }
@@ -164,6 +172,95 @@ async function handleMessage(
     if (!menus.has(key)) menus.set(key, tools.call('get_menu', input))
     return menus.get(key)!
   }
+  if (/^\s*(?:please\s+)?(?:do not|don['’]t|never|maybe|if|unless)\b.*\b(?:add|remove|cancel|place|order|set|increase|decrease|swap)\b/i.test(text)
+    || /\b(?:add|put|remove|replace|swap|set|increase|decrease)\b[^.!?]*\b(?:unless|if)\b/i.test(text)
+    || /\b(?:add|put|remove|replace|swap|set|increase|decrease)\b.*\b(?:and|then)\s+(?:add|put|remove|replace|swap|set|increase|decrease|cancel|confirm|place)\b/i.test(text)) {
+    return question('Please request one cart change at a time. You can include a preview.')
+  }
+  const command = deterministicCommand(text)
+  if (command) {
+    if (command.kind === 'clarify') return question(command.message)
+    const active = activeRequest?.intent
+    const browsing = active?.action === 'search' && active.query
+      && !cart.items.some(line => line.name.toLowerCase().includes(active.query!.toLowerCase()))
+    const requestIntent = browsing ? { ...noIntent, diet: active.diet, allergens: active.allergens } : active ?? noIntent
+    const limits = mergeRestrictions(requestIntent, profile, cart.constraints).constraints
+    if (command.kind === 'view_cart') return showCart(cart)
+    if (command.kind === 'preview') {
+      const conflict = await requestCartConflict(cart, { ...requestIntent, action: 'preview' }, limits, getMenu)
+      if (conflict) return conflict
+      return previewCart(tools, cart, clock, limits)
+    }
+    if (command.kind === 'track_order' || command.kind === 'cancel_order') {
+      const orderId = command.order_id ?? state.last_result?.order?.order_id ?? null
+      if (!orderId) return question('Which order do you want to track or cancel? Give the order ID.')
+      const order = await tools.call(command.kind, { order_id: orderId })
+      if (command.kind === 'cancel_order') {
+        return order.status === 'CANCELLED'
+          ? { kind: 'message', message: `Order ${order.order_id} is cancelled.`, order }
+          : { kind: 'message', message: `Order ${order.order_id} is ${order.status.toLowerCase().replaceAll('_', ' ')}.`, order }
+      }
+      return { kind: 'message', message: `Order ${order.order_id} is ${order.status.toLowerCase().replaceAll('_', ' ')}.`, order }
+    }
+
+    if (command.kind !== 'quantity') return question('What do you want to change?')
+    if (command.quantity < 1 || command.quantity > 20) {
+      return refusal('The requested quantity must be from 1 to 20.')
+    }
+    const reference = userSelection(command.query ?? '')
+    const target = reference.position !== null && /^(?:item|option|choice|number|#|\d+(?:st|nd|rd|th)|first|second|third)\s*#?\s*(?:\d+|one|two|three|item|dish)?$/i.test(command.query ?? '')
+      ? null : command.query
+    const line = !command.query && cart.items.length === 1 ? cart.items[0]
+      : resolveCartLine(cart, { ...noIntent, query: target, selected_item: reference.position })
+    if (!line || reference.conflict) return question('Which cart item do you want to change? Name the dish if the cart has more than one item.')
+    if (reference.position !== null && state.last_result?.cart && !sameCart(state.last_result.cart, cart)) {
+      return { ...question('The cart changed. Please choose the item again.'), cart }
+    }
+    const quantity = command.mode === 'set' ? command.quantity
+      : command.mode === 'increase' ? line.quantity + command.quantity : line.quantity - command.quantity
+    if (quantity < 0 || quantity > 20) return refusal('The requested quantity must be from 1 to 20.')
+    const conflict = await requestCartConflict(cart, { ...requestIntent, action: 'set_quantity', query: line.name, quantity }, limits, getMenu)
+    if (conflict) return conflict
+    const menu = await getMenu({ restaurant_id: cart.restaurant_id!, constraints: limits })
+    const dish = menu.dishes.find(candidate => candidate.dish_id === line.dish_id)
+    if (!menu.restaurant.is_open) return refusal('The restaurant is closed. The cart is unchanged.')
+    if (!dish || !dish.allowed || dish.unit_price_inr !== line.unit_price_inr) {
+      return question('The cart item no longer meets the current catalogue restrictions. Check the cart before changing it.')
+    }
+    const predictedTotal = cart.total_inr - line.unit_price_inr * line.quantity + line.unit_price_inr * quantity
+    if (limits.max_total_inr !== undefined && predictedTotal > limits.max_total_inr) {
+      return refusal('The requested quantity would exceed your budget. The cart is unchanged.')
+    }
+    if (limits.max_eta_minutes !== undefined && dish.eta_minutes > limits.max_eta_minutes) {
+      return refusal('The cart item exceeds your delivery time limit. The cart is unchanged.')
+    }
+    let updated: Cart
+    try {
+      updated = await tools.call('add_to_cart', {
+        dish_id: line.dish_id, quantity, expected_revision: cart.revision, constraints: limits,
+      })
+    } catch (error) {
+      if (!(error instanceof ToolFailure)) throw error
+      const current = await tools.call('view_cart', {})
+      return { ...refusal(`${toolFailureMessage(error)} ${sameCart(cart, current) ? 'The cart is unchanged.' : 'The current cart is shown.'}`), cart: current }
+    }
+    if (requestIntent.quantity !== null && requestIntent.query
+      && line.name.toLowerCase().includes(requestIntent.query.toLowerCase())) {
+      requestIntent.quantity = quantity || null
+    }
+    if (!command.preview) return showCart(updated)
+    try {
+      const persisted = await tools.call('view_cart', {})
+      if (!sameCart(updated, persisted)) {
+        return { ...refusal('The cart changed before the preview. Check the current cart.'), cart: persisted }
+      }
+      const conflict = await requestCartConflict(persisted, { ...requestIntent, action: 'preview' }, limits, getMenu)
+      return { ...(conflict ?? await previewCart(tools, persisted, clock, limits)), cart: persisted }
+    } catch (error) {
+      if (!(error instanceof ToolFailure)) throw error
+      return { ...refusal(`The quantity changed. The preview could not complete. ${toolFailureMessage(error)}`), cart: updated }
+    }
+  }
   const result = await runIntentTurn({ model, tools }, {
     text,
     profile,
@@ -202,7 +299,7 @@ async function handleMessage(
         constraints: cartConstraints(intent),
         ...(result.replaceDishId ? { replace_dish_id: result.replaceDishId } : {}),
       })
-      if (intent.action === 'swap') return showCart(updated)
+      if (intent.action === 'swap' && !/\bpreview\b/i.test(text)) return showCart(updated)
       const persisted = await tools.call('view_cart', {})
       if (!sameCart(updated, persisted)) return refusal('The cart changed. Check the cart before you request a preview.')
       const conflict = await requestCartConflict(persisted, intent, constraints, getMenu)
@@ -234,6 +331,21 @@ async function handleMessage(
           expected_revision: cart.revision,
           ...(intent.action === 'remove' ? {} : { constraints: cartConstraints(intent) }),
         })
+        if (activeRequest && activeRequest.intent.query && line.name.toLowerCase().includes(activeRequest.intent.query.toLowerCase())) {
+          activeRequest.intent.quantity = quantity || null
+          if (!quantity) {
+            activeRequest.intent.query = null
+            activeRequest.intent.restaurant = null
+            activeRequest.intent.quoted_price_inr = null
+          }
+        }
+        if (/\bpreview\b/i.test(text)) {
+          if (!updated.items.length) return { ...showCart(updated), message: 'The cart is empty. Add a dish before you request a preview.' }
+          const persisted = await tools.call('view_cart', {})
+          if (!sameCart(updated, persisted)) return { ...refusal('The cart changed. Check the current cart.'), cart: persisted }
+          const conflict = await requestCartConflict(persisted, { ...intent, query: null, quoted_price_inr: null }, constraints, getMenu)
+          return { ...(conflict ?? await previewCart(tools, persisted, clock, constraints)), cart: persisted }
+        }
         return showCart(updated)
       }
       return question('What meal or cart change do you want?')
@@ -370,6 +482,7 @@ export function createGenie({
         activeRequest.options = []
         activeRequest.selection_expires_at = null
       }
+      if (outcome.order?.status === 'CANCELLED') activeRequest = null
       if (resultMode === 'degraded' && outcome.kind === 'question') {
         outcome.message = 'Genie could not extract this request. Please give the dish, restaurant, and quantity in one short message. Your active limits still apply.'
       }

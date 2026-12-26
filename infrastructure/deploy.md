@@ -2,7 +2,7 @@
 
 ## Release gate
 
-The previous focused live evaluation used application release 459a73aaf253ffa258e75fbe935935d0e831be43. The contract 0.2.1 submission release is on main at https://github.com/anand-das19/twiggy-genie. Render service srv-dclr7e29lscs73cqljf0 serves https://twiggy-genie-ldmy.onrender.com and https://twiggy-genie-ldmy.onrender.com/mcp. Automatic deployment is off. See reports/release-focused.md for the updated evaluation and reports/deployment.md for historical baseline deployment evidence. A later evidence-only commit can contain these reports with unchanged application source.
+The contract 0.2.1 submission uses the main branch of [the public repository](https://github.com/anand-das19/twiggy-genie). The existing Render Free service `srv-dclr7e29lscs73cqljf0` serves the [application](https://twiggy-genie-ldmy.onrender.com) and [MCP endpoint](https://twiggy-genie-ldmy.onrender.com/mcp). Automatic deployment is off. See the README for separate evaluation results and the reports directory for historical deployment evidence.
 
 Confirm the D1 and D3 handoffs. Check that the public GitHub branch contains their verified changes, D2 and D4, the D5 assembly, and the root lockfile. Record the exact release SHA. Use the repository created after the Round 2 brief unlock. Keep the private brief, dataset archive, and credentials outside the repository.
 
@@ -26,14 +26,14 @@ The approved public repository is https://github.com/anand-das19/twiggy-genie on
 
 ## Release candidate publication and recovery
 
-Keep automatic deployment off. Review the D2 and D3 source and test paths and the three release documents. Exclude private planning records, local diagnostics, environment files, and the dataset archive. Obtain owner approval before committing or publishing.
+Keep automatic deployment off. Review the approved backend, AI engine, MCP, test, and documentation paths. Keep private planning records, diagnostic scripts, environment files, and the dataset archive outside the release.
 
-1. Commit the approved D2 paths, then the D3 paths, then the three D5 documents. Push the reviewed series once. Verify the remote main SHA and record it.
-2. Confirm the production Neon branch and available recovery point. Keep the current app live. Set the migration shell to the approved TLS database connection. Run `npm run db:migrate` from the reviewed checkout. Verify migration 003 in the migration ledger and check the prior app readiness. Do not reseed existing production data.
+1. Commit the reviewed paths and push to main. Verify the remote main SHA and record it.
+2. Use the existing Neon database. Migration 003 is already present and this release does not change the schema or seed.
 3. Deploy the exact published SHA to the existing Render Free service. Keep organizer access enabled for the approved judging window. Verify health, readiness, token issuance, MCP access, and a disposable confirmation flow. Record the deployed SHA.
-4. If migration fails, keep the prior release live and inspect the migration transaction. If deployment fails after migration, redeploy the prior verified SHA with migration 003 in place. The nullable column is compatible with the prior release. Verify readiness and account access. Do not drop the column or restore data without an approved recovery plan.
+4. If deployment fails or a critical regression occurs, redeploy the previous SHA. Keep migration 003 in place. Verify readiness, organizer access, and MCP discovery after recovery.
 
-The prior verified release recorded in the execution record is `2eb8b75bc995fe9decaa85fdf220ba1b67cac077`. Confirm the actual current deployment SHA before any rollback.
+The verified rollback point for the conversation reliability release is `359d87a507ef04c87411f61527d783be6ae76024`.
 
 ## Neon migration
 
@@ -86,7 +86,7 @@ Check mode and persisted outcomes before reporting the results. Record success r
 
 ## Organizer access on contract 0.2.1
 
-Deploy the reviewed release with `EVAL_ENABLED=false`. Verify readiness and confirm that a token request returns HTTP 404. For the approved judging window, set `EVAL_ENABLED=true` and apply the change on the same Render service. Remove the obsolete issuance key when the new release is active. Keep the runner database URL outside Render.
+Keep the existing `EVAL_ENABLED=true` setting during the approved judging window. Keep the runner database URL outside Render.
 
 Send a flat profile without an issuance header. Verify HTTP 201 and pass the returned token to an independent MCP client. Check discovery, profile ownership, preview, placement after confirmation, and order readback on a disposable account. Record results without recording the bearer token. At the end of judging, set `EVAL_ENABLED=false` on Render and apply the change to the current release. Verify readiness and HTTP 404 for a valid flat profile. Allow issued tokens to expire within 30 minutes or revoke them through the approved database procedure. The public issuance limit is shared per process and resets on restart.
 

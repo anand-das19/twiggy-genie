@@ -138,7 +138,7 @@ describe('Genie approval', () => {
     }])
     await expect(fake.run(approval(start.chat_id, 'confirm_high'))).resolves.toMatchObject({ kind: 'order', order })
     expect(second.call).toHaveBeenNthCalledWith(2, 'place_order', { ...fixtures.Place, high_value_ack: true })
-    expect(fake.complete).toHaveBeenCalledOnce()
+    expect(fake.complete).not.toHaveBeenCalled()
   })
 
   it('treats separate clear replies as first and second approval for a high total', async () => {
@@ -153,7 +153,7 @@ describe('Genie approval', () => {
     const place = fake.queue([view(cart), { name: 'place_order', input: { ...fixtures.Place, high_value_ack: true }, output: order }])
     await expect(fake.run(message('Confirm the high total.', initial.chat_id))).resolves.toMatchObject({ kind: 'order', order })
     expect(place.call).toHaveBeenCalledTimes(2)
-    expect(fake.complete).toHaveBeenCalledOnce()
+    expect(fake.complete).not.toHaveBeenCalled()
   })
 
   it.each(['wrong ID', 'first stage shortcut', 'expired'] as const)('refuses %s before opening a client', async (scenario) => {
@@ -255,7 +255,12 @@ describe('Genie cart workflow', () => {
     fake.queue([view(fixtures.Cart), previewStep()])
     const preview = await fake.run(message('Preview'))
     fake.queue([view(fixtures.Cart), {
-      name: 'add_to_cart', input: { dish_id: 'D0001', quantity: 2, expected_revision: 1, constraints: {} }, output: cart,
+      name: 'get_menu', input: { restaurant_id: fixtures.Cart.restaurant_id!, constraints: {
+        diet: 'veg', exclude_allergens: ['peanut'], max_total_inr: 1000,
+      } }, output: { restaurant: fixtures.SearchResult.matches[0].restaurant, dishes: fixtures.SearchResult.matches[0].dishes },
+    }, {
+      name: 'add_to_cart', input: { dish_id: 'D0001', quantity: 2, expected_revision: 1,
+        constraints: { diet: 'veg', exclude_allergens: ['peanut'], max_total_inr: 1000 } }, output: cart,
     }])
     await expect(fake.run(message('Set dosa quantity to two', preview.chat_id))).resolves.toMatchObject({ kind: 'cart', cart })
     await expect(fake.run(approval(preview.chat_id))).resolves.toMatchObject({ kind: 'refusal', trace: [] })

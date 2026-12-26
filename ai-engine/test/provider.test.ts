@@ -64,9 +64,9 @@ describe('provider contract and quota', () => {
     const first = make()
     const second = make()
     const results = await Promise.all([
-      first.runTurn(auth, createTurn('Show cart')),
-      second.runTurn({ ...auth, user_id: randomUUID(), scope: 'eval' }, createTurn('Show cart')),
-      first.runTurn({ ...auth, user_id: randomUUID() }, createTurn('Show cart')),
+      first.runTurn(auth, createTurn('Could you list the items in my cart?')),
+      second.runTurn({ ...auth, user_id: randomUUID(), scope: 'eval' }, createTurn('Could you list the items in my cart?')),
+      first.runTurn({ ...auth, user_id: randomUUID() }, createTurn('Could you list the items in my cart?')),
     ])
     expect(results.map(({ mode }) => mode).sort()).toEqual(['degraded', 'live', 'live'])
     expect(complete).toHaveBeenCalledTimes(2)
@@ -115,7 +115,7 @@ describe('Genie fallback and deadlines', () => {
       .mockResolvedValueOnce({ value: viewIntent, usage })
       .mockResolvedValueOnce({ value: { action: 'place_order' }, usage }) }
     const { genie } = setup(model)
-    await expect(genie.runTurn(auth, createTurn('Show cart'))).resolves.toMatchObject({ mode: 'live', usage, kind: 'cart' })
+    await expect(genie.runTurn(auth, createTurn('Could you list the items in my cart?'))).resolves.toMatchObject({ mode: 'live', usage, kind: 'cart' })
     await expect(genie.runTurn(auth, createTurn('Please surprise me'))).resolves.toMatchObject({
       mode: 'degraded', usage, kind: 'question',
     })
@@ -177,13 +177,13 @@ describe('Genie fallback and deadlines', () => {
       return new Promise(() => {})
     })
     const { genie } = setup({ complete })
-    const turn = genie.runTurn(auth, createTurn('Show cart'))
+    const turn = genie.runTurn(auth, createTurn('Could you list the items in my cart?'))
     await vi.advanceTimersByTimeAsync(providerDeadlineMs - 1)
     expect(signal?.aborted).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     const response = await turn
     expect(signal?.aborted).toBe(true)
-    expect(response).toMatchObject({ kind: 'cart', mode: 'degraded', usage: zeroUsage })
+    expect(response).toMatchObject({ kind: 'question', mode: 'degraded', usage: zeroUsage })
   })
 
   it('closes the tool client at the chat deadline and clears a pending preview', async () => {

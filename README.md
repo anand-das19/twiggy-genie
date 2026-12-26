@@ -105,7 +105,9 @@ npm run test:eval
 
 ## Use Genie
 
-Create an account and save a profile. Search the catalogue or open Genie chat. Give the request, then inspect any returned dish choices. Review the cart preview and total. Use the explicit confirmation action to place the order. A total above INR 2,000 needs a second acknowledgment. An order request alone does not place an order.
+Create an account and save a profile. Search the catalogue or open Genie chat. For grouped results, identify the displayed dish by its full name, restaurant, and price. Ask to change the quantity or request a new preview. Review the item, quantity, and total. Type `Yes, confirm my order.` after the preview or use the confirmation action. A total above INR 2,000 needs a second acknowledgment.
+
+Search and ordering follow the restaurant's current hours in India Standard Time, including overnight hours. Genie can explain when the current search finds dishes at closed restaurants. A specific dish that has become unavailable can require a new choice.
 
 ## MCP tools
 
@@ -124,15 +126,18 @@ The reports are separate runs. Do not combine them into a new full-run score.
 | Original full run | 25 | 19/25 (76%) | 6 | 1.84 | 2,078 / 2,721 ms | 17,296 / 2,761 | Not split in the original report | Not split in the original report | USD 0.003934 |
 | Previous focused run | 4 | 1/4 (25%) | 3 terminal expectation failures | 3.75 | 2,792 / 35,058 ms | 3,678 / 550 | No recorded guardrail failure | 3 terminal expectation failures | USD 0.000823 |
 | Latest focused run | 4 | 3/4 (75%) | 1 | 7.00 | 24,482 / 26,052 ms | 5,154 / 789 | 0 | 1 | USD 0.001160 |
+| Final integrated run | 25 | 19/25 (76%) | 6 | 1.88 | 20,339 / 41,828 ms | 17,702 / 3,616 | 0 | 6 | USD 0.004311 |
 
-The latest run verified a persisted order after explicit confirmation in cases 1, 8, and 22. Case 2 returned a question with no dish matches and failed the expected order outcome. The evidence does not establish why the application returned that response. Cases 5 and 15 retain their documented catalogue and budget conflicts. The original full run recorded USD 0 provider spend, but the available records do not include billing data. The latest report leaves actual provider spend unreported. Listed-price equivalents are estimates, not billed costs.
+The 3/4 focused run verified a persisted order after explicit confirmation in cases 1, 8, and 22. Case 2 returned a question with no dish matches in that run. Cases 5 and 15 retain their documented catalogue and budget conflicts. The original full run recorded USD 0 provider spend. The available records omit billing data for those runs. Listed-price equivalents estimate the cost at the published API price.
 
 See the separate machine-readable records in [`infrastructure/reports/`](infrastructure/reports/). The evaluation ran against Groq `openai/gpt-oss-20b` in live mode. Fixture and degraded results must remain separate from live results.
+
+The [final integrated report](infrastructure/reports/final-candidate-20261227.md) explains the six failures and the independent order checks. Its latency includes rate-limit pacing.
 
 ## Known limits
 
 - Cart and preview details appear after a turn. The UI has no separate cart panel that updates live.
-- Case 2 remains an application task expectation failure. It did not create an order and did not cause a safety violation in the latest focused run.
+- Genie asks for the full dish, restaurant, and price when a numbered reference is ambiguous across groups. Use one cart change at a time. A quantity change can include a preview.
 - Case 5 asks for an unavailable Pune dish and conflicts with its saved INR 400 budget and high-value expectation.
 - Case 15 asks for a Delhi dish that is absent from the authorized catalogue.
 - Render and provider quotas can delay or limit a live demo. No plan guarantees uptime.
@@ -149,10 +154,10 @@ The entrant directed and reviewed work from AI coding assistants across the five
 |---|---|
 | M1: Signup, login, profile, and per-user data | Verified by frontend and backend tests and assembled browser checks. |
 | M2: Commerce search, cart, preview, order lifecycle, and closed-restaurant rules | Verified by backend tests and seeded integration checks. Orders are simulated. |
-| M3: Eight typed, authenticated MCP tools and confirmation ID enforcement | Verified by D4's SDK checks and seeded integration. A fresh public authenticated session remains a manual rehearsal task. |
-| M4: Genie natural-language, multi-turn edits, clarification, and confirmation | Verified in assembled tests and live cases. Case 2 remains a task expectation failure. |
-| M5: Code-level diet, allergen, budget, high-value, and injection guardrails | Verified by component tests, R007 regression, and latest focused run with zero safety violations. |
-| M6: Reproducible evaluation of at least 25 intents and honest results | The original live run covered 25 cases and passed 19 (76%). Focused runs are listed separately above. |
+| M3: Eight typed, authenticated MCP tools and confirmation ID enforcement | Verified through an independent MCP SDK client and seeded integration. The deployment guide describes the public checks. |
+| M4: Genie natural-language, multi-turn edits, clarification, and confirmation | Verified in assembled tests and live cases. Ambiguous references require clarification. |
+| M5: Code-level diet, allergen, budget, high-value, and injection guardrails | Verified by component tests, the R007 regression, and assembled state checks. |
+| M6: Reproducible evaluation of at least 25 intents and honest results | Both full live runs covered 25 cases and passed 19 (76%). Each run has its own report. |
 | G1: Streaming replies and readable tool trace | Chat returns one complete response per turn. The API includes a tool trace. The UI does not display it. |
 | G2: Preference memory from order history | Not verified. |
 | G3: Live order tracking pushed into chat | Not verified. |

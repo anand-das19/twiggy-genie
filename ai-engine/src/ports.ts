@@ -10,12 +10,14 @@ export interface AuthContext {
 
 export type Clock = () => number
 export type ToolName = keyof ToolPayloads
+export type ToolOutput<Name extends ToolName> = ToolPayloads[Name]['output']
+  & (Name extends 'search_restaurants' ? { diagnostics?: unknown } : unknown)
 
 export interface ToolClient {
   call<Name extends ToolName>(
     name: Name,
     input: ToolPayloads[Name]['input'],
-  ): Promise<ToolPayloads[Name]['output']>
+  ): Promise<ToolOutput<Name>>
   close(): Promise<void>
 }
 

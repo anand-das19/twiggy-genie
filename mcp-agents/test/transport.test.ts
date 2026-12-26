@@ -51,7 +51,8 @@ const execute = vi.fn<CommerceService["execute"]>((operationId, auth, input) => 
   return readCommerceFixture(operationId);
 });
 
-const mcp = createMcp({ commerce: { execute }, authenticateBearer, allowedOrigins: [origin] });
+const commerce: CommerceService = { execute };
+const mcp = createMcp({ commerce, authenticateBearer, allowedOrigins: [origin] });
 let server: ReturnType<ReturnType<typeof express>["listen"]>;
 let endpoint: URL;
 
@@ -70,6 +71,7 @@ beforeAll(async () => {
 beforeEach(() => {
   now = Date.now();
   expiry = now + 60000;
+  delete commerce.searchWithDiagnostics;
   execute.mockClear();
   authenticateBearer.mockClear();
 });
@@ -369,4 +371,39 @@ test.each([
   expect(response.headers.get("x-request-id")).toBeTruthy();
   expect(await response.json()).toMatchObject({ jsonrpc: "2.0", error: { code } });
   expect(execute).not.toHaveBeenCalled();
+});
+
+test.each(["valid", "missing", "malformed"])("handles %s search diagnostics over HTTP and in process", async (mode) => {
+  const diagnostics = {
+    candidate_count: 2, eligible_count: 1, rejected_count: 1,
+    multiple_restriction_count: 0, rejected_counts: { DIET_BLOCKED: 1 },
+  };
+  const search = vi.fn<NonNullable<CommerceService["searchWithDiagnostics"]>>((auth) => ({
+    matches: auth.user_id === owner ? fixtures.SearchResult.matches : [],
+    diagnostics: mode === "valid" ? diagnostics : mode === "malformed"
+      ? { ...diagnostics, rejected_counts: { DIET_BLOCKED: 1, private_id: 1 } }
+      : undefined,
+  }));
+  commerce.searchWithDiagnostics = search;
+  const external = await openExternalClient();
+  const other = await openExternalClient(otherToken);
+  const local = await mcp.openToolClient({ user_id: owner, scope: "commerce", request_id: "local" });
+  const request = { name: "search_restaurants", arguments: fixtures.Search };
+  try {
+    expect((await external.listTools()).tools).toHaveLength(8);
+    const result = await external.callTool(request);
+    expect(result.structuredContent).toEqual(fixtures.SearchResult);
+    expect(result.content).toEqual([{ type: "text", text: JSON.stringify(fixtures.SearchResult) }]);
+    expect(result._meta?.["twiggy/search-diagnostics"]).toEqual(mode === "valid" ? diagnostics : undefined);
+    const localResult = await local.call("search_restaurants", fixtures.Search);
+    expect(localResult).toEqual(mode === "valid" ? { ...fixtures.SearchResult, diagnostics } : fixtures.SearchResult);
+    expect((await other.callTool(request)).structuredContent).toEqual({ matches: [] });
+    expect(search.mock.calls.map(([auth]) => auth.user_id)).toEqual([owner, owner, otherUser]);
+    expect(execute).not.toHaveBeenCalled();
+    const unauthorized = await rawPost(rpc("tools/call", request), { Authorization: "" });
+    expect(unauthorized.status).toBe(401);
+    expect(search).toHaveBeenCalledTimes(3);
+  } finally {
+    await Promise.all([external.close(), other.close(), local.close()]);
+  }
 });

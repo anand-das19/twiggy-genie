@@ -15,17 +15,17 @@ This guide uses existing verified results and seeded catalogue facts. It is not 
 
 Do not include a token in slides, shell history, recordings, or reports. Public evaluation token issuance is for the approved judging window. Use the browser-issued commerce token for this demo.
 
-## Candidate Delhi rehearsal
+## Delhi rehearsal
 
 Use a new Delhi demo account and an empty cart. Send `I want one spicy Schezwan Fried Rice under INR 300, no peanuts, and it should arrive within 30 minutes.` Inspect the returned eligible choices.
 
 Send `Add one Schezwan Fried Rice (Regular) from Sweet House 27 priced at ₹184 to my cart and show me the order preview.` Check the actual response for R027 and D0668, one unit, INR 184, and an ETA of at most 30 minutes. Check that the INR 300 cap and peanut exclusion remain active. Stop if the result differs. Do not place an order until the preview is correct.
 
-Show that no order exists before approval. Use the explicit confirmation action once. Read the receipt and order history. The same confirmation replay must not create a second order. Use the API or recorded local integration evidence to demonstrate replay protection.
+Show that no order exists before approval. Type `Yes, confirm my order.` once. Read the receipt and order history. The same confirmation replay must leave the account with one order. Use the API or local integration evidence to demonstrate replay protection.
 
 A short correction such as `i said sweet house 27` can ask for a full request. Explain the limitation and supply the full dish and restaurant name. Do not claim that every correction produces suggestions.
 
-The exact selection and long-request extraction passed in focused live checks. Confirmation, independent readback, and duplicate replay passed in a separate deterministic local replay. These checks do not establish a new full evaluation score. Rehearse the public browser flow after the approved release is deployed. Pace requests within the service limits.
+The exact selection and confirmation workflows have local and focused live evidence. To select from grouped results, say the displayed dish name, restaurant, and price. Use an eligible item. Check the restaurant's hours in India Standard Time. If the restaurant is closed, demonstrate its availability response or choose an eligible result from an open restaurant. Use the README for the separate evaluation scores.
 
 ## Scenario 1: Genie order with explicit approval
 
@@ -90,6 +90,8 @@ The authorized seed includes Schezwan Fried Rice at Royal Co 19 in Bengaluru. On
 | 18–20 min | State case 2, 5, and 15 limitations. Close with the confirmation and data-isolation decisions. |
 
 ### Evaluation explanation
+
+The [final integrated live evaluation](reports/final-candidate-20261227.md) passed 19 of 25 cases with zero recorded safety violations. Four order cases encountered the grouped-option limitation and two retained scenario conflicts. Show the qualifying dish, restaurant, and price when you demonstrate a selection. Use the independent state checks to explain confirmation and replay protection.
 
 The original 25-case run passed 19 (76%). The previous four-case focused run passed 1 (25%) because the harness did not continue from suggestions in cases 1 and 2 or from the suggestions response in case 8. The corrected harness added one bounded, eligibility-checked selection turn. The latest focus passed 3 of 4 (75%) with zero safety violations. Case 2 still returned a question with no dish matches, so it failed the order expectation. This is not evidence of a safety failure. Cases 5 and 15 retain catalogue and budget conflicts. These runs are separate; do not infer a new 25-case score.
 

@@ -42,42 +42,52 @@ export function readActiveRequest(value: unknown): ActiveRequest | null {
   return validate(value) && Buffer.byteLength(JSON.stringify(value)) <= 16384 ? structuredClone(value) : null
 }
 
-const ranks: Record<Payloads['Diet'], number> = { any: 0, nonveg: 0, egg: 1, eggetarian: 1, veg: 2, jain: 3 }
-const minimum = (first: number | null, next: number | null) => first === null ? next : next === null ? first : Math.min(first, next)
+export function restaurantCorrection(text: string) {
+  return /^\s*(?:i said|i meant|instead use|change (?:it )?to)\s+(?:from\s+)?(.+?)[.!]?\s*$/i.exec(text)?.[1]
+}
 
 export function mergeRequest(parsed: Intent, previous: ActiveRequest | null, text: string): ActiveRequest {
-  const corrected = /\b(i said|instead|correction|change)\b/i.test(text)
-    || (parsed.restaurant != null && parsed.query?.toLowerCase() === parsed.restaurant.toLowerCase())
-  const newDish = parsed.query !== null && previous?.intent.query !== null && previous?.intent.query !== undefined
-    && !sameName(variantBase(parsed.query), variantBase(previous.intent.query))
-    && !parsed.query.toLowerCase().includes(previous.intent.query.toLowerCase())
-    && !previous.intent.query.toLowerCase().includes(parsed.query.toLowerCase()) && !corrected && parsed.action !== 'swap'
   const explicitReset = /\b(start over|new request|new order|forget that)\b/i.test(text)
-  const reset = explicitReset || newDish
-  const prior = reset ? null : previous
-  const old = prior?.intent
-  const safety = newDish && parsed.action === 'search' && !explicitReset ? previous?.intent : old
-  const diet = safety?.diet && parsed.diet && ranks[safety.diet] > ranks[parsed.diet] ? safety.diet : parsed.diet ?? safety?.diet ?? null
+  const mentioned = restaurantCorrection(text)
+  const correction = mentioned && parsed.restaurant && sameName(mentioned, parsed.restaurant) ? mentioned : null
+  const corrected = !!correction || (parsed.restaurant != null && parsed.query != null && sameName(parsed.query, parsed.restaurant))
+  const differentDish = parsed.query !== null && previous?.intent.query != null
+    && !sameName(variantBase(parsed.query), variantBase(previous.intent.query))
+  const genericNewSearch = parsed.action === 'search' && parsed.query === null
+    && /^\s*(?:please\s+)?(?:find|search|show\s+me|look\s+for)\b/i.test(text)
+    && !/\b(?:same|also|instead|cheaper|more expensive)\b/i.test(text)
+  const freshSearch = parsed.action === 'search' && parsed.query !== null
+    && /^\s*(?:please\s+)?(?:find|search|show\s+me|look\s+for|switch\s+to)\b/i.test(text)
+    && !/\b(?:same|again|also|those|these)\b/i.test(text)
+  const replacingSearch = parsed.action !== 'swap' && !corrected && (freshSearch || genericNewSearch || differentDish)
+  const newRequest = explicitReset || replacingSearch
+  const prior = explicitReset ? null : previous
+  const old = newRequest ? undefined : prior?.intent
+  const safety = explicitReset ? undefined : previous?.intent
+  const diet = (!parsed.diet || parsed.diet === 'any') && safety?.diet ? safety.diet : parsed.diet
   const allergens = [...new Set([...(safety?.allergens ?? []), ...(parsed.allergens ?? [])])]
-  const restaurantCorrection = /^\s*(?:i said|instead use|change (?:it )?to)\s+(.+?)[.!]?$/i.exec(text)
   const shorterName = old?.query && parsed.query && old.query.toLowerCase().includes(parsed.query.toLowerCase())
+  const budgetMatch = /\b(?:budget(?:\s+(?:cap|for\s+(?:this|the)\s+order))?(?:\s+(?:is|of|up\s+to|at\s+most))?|under|below|up\s+to|no\s+more\s+than|max(?:imum)?(?:\s+budget)?(?:\s+for\s+(?:this|the)\s+order)?(?:\s+is|\s+of)?)\s*(?:INR|Rs\.?|₹)?\s*([0-9]{1,5})\b/i.exec(text)
+  const etaMatch = /\b(?:delivery\s+)?(?:must\s+be\s+)?(?:within|in|under|below|at\s+most|no\s+more\s+than|maximum(?:\s+delivery\s+time)?(?:\s+is|\s+of)?)\s*([0-9]{1,3})\s*(?:minutes?|mins?)\b/i.exec(text)
+  const budget = budgetMatch && !/^\s*(?:minutes?|mins?)\b/i.test(text.slice(budgetMatch.index + budgetMatch[0].length))
+    ? Number(budgetMatch[1]) : null
   const intent = {
     ...parsed,
-    query: old && ((corrected && (restaurantCorrection || parsed.query?.toLowerCase() === parsed.restaurant?.toLowerCase())) || shorterName) ? old.query : parsed.query ?? old?.query ?? null,
-    restaurant: parsed.restaurant ?? restaurantCorrection?.[1] ?? old?.restaurant ?? null,
+    query: old && (corrected || shorterName) ? old.query : parsed.query ?? old?.query ?? null,
+    restaurant: correction ?? parsed.restaurant ?? old?.restaurant ?? null,
     quoted_price_inr: parsed.quoted_price_inr ?? old?.quoted_price_inr ?? null,
     quantity: parsed.quantity ?? old?.quantity ?? null,
-    diet, allergens: allergens.length ? allergens : parsed.allergens ?? old?.allergens ?? null,
-    budget_inr: minimum(safety?.budget_inr ?? null, parsed.budget_inr),
-    max_eta: minimum(safety?.max_eta ?? null, parsed.max_eta),
+    diet, allergens: allergens.length ? allergens : null,
+    budget_inr: budget ?? old?.budget_inr ?? null,
+    max_eta: etaMatch ? Number(etaMatch[1]) : old?.max_eta ?? null,
     spice: parsed.spice ?? old?.spice ?? null,
     min_rating: parsed.min_rating ?? old?.min_rating ?? null,
     selected_item: parsed.selected_item,
   }
   return {
     version: 1, intent,
-    spice_preference: /\b(spicy|hot)\b/i.test(positiveSearchText(text)) ? 'spicy' : /\bmild\b/i.test(positiveSearchText(text)) ? 'mild' : prior?.spice_preference ?? null,
-    options: prior?.options ?? [], selection_expires_at: prior?.selection_expires_at ?? null,
+    spice_preference: /\b(spicy|hot)\b/i.test(positiveSearchText(text)) ? 'spicy' : /\bmild\b/i.test(positiveSearchText(text)) ? 'mild' : newRequest ? null : prior?.spice_preference ?? null,
+    options: [], selection_expires_at: null,
   }
 }
 

@@ -8,7 +8,7 @@ import type { Model } from '../src/model.js'
 import { PortError } from '../src/ports.js'
 import type { AuthContext, Payloads, ToolClient, ToolName, ToolPayloads } from '../src/ports.js'
 import { buildIntentPrompt } from '../src/prompt.js'
-import { estimateInputTokens, maxCompletionTokens } from '../src/provider.js'
+import { createProviderLimiter, estimateInputTokens, maxCompletionTokens } from '../src/provider.js'
 import { createInMemoryChatStore, dosaIntent, fixtures } from './fakes.js'
 import { intentSchema as intentSchemaForTest } from '../src/intent.js'
 import type { SavedRestrictions } from '../src/retrieval.js'
@@ -63,18 +63,21 @@ function setup(saved: SavedRestrictions = profile) {
         }
         case 'preview_order': output = { ...fixtures.Preview, cart, expires_at: new Date(now + 300000).toISOString() }; break
         case 'place_order': orders++; output = { ...fixtures.Order, restaurant_id: cart.restaurant_id, items: cart.items, total_inr: cart.total_inr, eta_minutes: cart.eta_minutes }; break
+        case 'track_order': output = { ...fixtures.Order, order_id: (input as Payloads['OrderRef']).order_id }; break
+        case 'cancel_order': output = { ...fixtures.Order, order_id: (input as Payloads['OrderRef']).order_id, status: 'CANCELLED' }; break
         default: throw new Error('Unexpected tool')
       }
       return structuredClone(output) as ToolPayloads[Name]['output']
     }, async close() {},
   })
   const genie = (mode: 'fixture' | 'live' = 'fixture') => createGenie({ mode, env: {}, model: { complete }, chatStore: store, openToolClient,
-    clock: () => now, loadProfile: async () => saved })
+    clock: () => now, limiter: createProviderLimiter(), loadProfile: async () => saved })
   return {
     store, finish, calls, auth, complete,
     get orders() { return orders },
     get active() { return finish.mock.calls.at(-1)?.[3] as ActiveRequest | null },
     advance: (ms: number) => { now += ms },
+    seedCart: (cart: Payloads['Cart']) => { carts.set(auth.user_id, structuredClone(cart)) },
     catalogue: (value: typeof matches) => { options = value },
     async turn(text: string, value: Intent | Error, chat_id?: string, mode: 'fixture' | 'live' = 'fixture') {
       reply = value
@@ -87,6 +90,113 @@ function setup(saved: SavedRestrictions = profile) {
 }
 
 describe('persisted active request', () => {
+  it('resolves a contextual price plus restaurant reference to the displayed dish ID', async () => {
+    const app = setup()
+    const shown = await app.turn('Find Schezwan Fried Rice.', { ...empty, query: 'Schezwan Fried Rice' })
+    const selected = await app.turn('The ₹184 one from Sweet House 27.', { ...empty, action: 'add', query: null }, shown.chat_id)
+    expect(selected).toMatchObject({ kind: 'preview', cart: { restaurant_id: 'R027', items: [{ dish_id: 'D0668' }] } })
+    expect(app.orders).toBe(0)
+  })
+
+  it.each(['INR 184 one', 'one', 'Sweet House 27'])('does not treat the contextual extraction %s as a conflicting dish name', async query => {
+    const app = setup()
+    const shown = await app.turn('Find Schezwan Fried Rice.', { ...empty, query: 'Schezwan Fried Rice' })
+    const selected = await app.turn('Please add the INR 184 one from Sweet House 27.', {
+      ...empty, action: 'add', query, quoted_price_inr: 184,
+    }, shown.chat_id)
+    expect(selected).toMatchObject({ kind: 'preview', cart: { restaurant_id: 'R027', items: [{ dish_id: 'D0668' }] } })
+    expect(app.orders).toBe(0)
+  })
+
+  it('asks when a contextual reference has a shared price and does not mutate the cart', async () => {
+    const app = setup()
+    app.catalogue([{ ...matches[1], dishes: [
+      { ...dish, dish_id: 'D0656', name: 'Schezwan Fried Rice', unit_price_inr: 184 },
+      { ...dish, dish_id: 'D0668', name: 'Schezwan Fried Rice (Regular)', unit_price_inr: 184 },
+    ] }])
+    const shown = await app.turn('Find Schezwan Fried Rice.', { ...empty, query: 'Schezwan Fried Rice' })
+    const selected = await app.turn('The ₹184 one from Sweet House 27.', { ...empty, action: 'add', query: null }, shown.chat_id)
+    expect(selected.kind).toBe('question')
+    expect(app.calls.some(call => call.name === 'add_to_cart')).toBe(false)
+  })
+
+  it('adds one more using the authoritative cart quantity and stops at the active budget', async () => {
+    const affordable = setup({ ...profile, budget_inr: 400 })
+    affordable.seedCart({ revision: 1, restaurant_id: 'R027', items: [{ dish_id: 'D0668', name,
+      unit_price_inr: 184, quantity: 1 }], total_inr: 184, eta_minutes: 25, constraints: { max_total_inr: 400 }, warnings: [] })
+    const added = await affordable.turn('Add one more of the same dish.', empty)
+    expect(added).toMatchObject({ kind: 'cart', cart: { total_inr: 368, items: [{ quantity: 2 }] } })
+    expect(affordable.calls.find(call => call.name === 'add_to_cart')?.input).toMatchObject({ dish_id: 'D0668', quantity: 2 })
+
+    const capped = setup({ ...profile, budget_inr: 300 })
+    capped.seedCart({ revision: 1, restaurant_id: 'R027', items: [{ dish_id: 'D0668', name,
+      unit_price_inr: 184, quantity: 1 }], total_inr: 184, eta_minutes: 25, constraints: { max_total_inr: 300 }, warnings: [] })
+    const refused = await capped.turn('Add one more of the same dish.', empty)
+    expect(refused).toMatchObject({ kind: 'refusal', message: expect.stringMatching(/budget.*unchanged/i) })
+    expect(capped.calls.some(call => call.name === 'add_to_cart')).toBe(false)
+  })
+
+  it('sets quantity deterministically and does not treat the restaurant number as an ordinal', async () => {
+    const app = setup()
+    app.seedCart({ revision: 1, restaurant_id: 'R027', items: [{ dish_id: 'D0668', name,
+      unit_price_inr: 184, quantity: 1 }], total_inr: 184, eta_minutes: 25, constraints: {}, warnings: [] })
+    const result = await app.turn('Make quantity two.', empty)
+    expect(result).toMatchObject({ kind: 'cart', cart: { total_inr: 368, items: [{ quantity: 2 }] } })
+    expect(app.complete).not.toHaveBeenCalled()
+  })
+
+  it('updates the active quantity and previews an affordable compound edit from the persisted cart', async () => {
+    const app = setup({ ...profile, budget_inr: 400 })
+    const first = await app.turn(`Add one ${name} from Sweet House 27 priced at INR 184.`, {
+      ...empty, action: 'add', query: name, restaurant: 'Sweet House 27', quoted_price_inr: 184, quantity: 1,
+    })
+    expect(first.kind).toBe('preview')
+    const edited = await app.turn('Add one more and show the preview.', empty, first.chat_id)
+    expect(edited).toMatchObject({ kind: 'preview', cart: { total_inr: 368, items: [{ dish_id: 'D0668', quantity: 2 }] } })
+    expect(app.active?.intent.quantity).toBe(2)
+    const preview = await app.turn('Show my order preview.', empty, first.chat_id)
+    expect(preview.preview?.cart.items[0].quantity).toBe(2)
+    expect(app.complete).toHaveBeenCalledTimes(1)
+    expect(app.orders).toBe(0)
+    expect((await app.turn('Confirm my order.', empty, first.chat_id)).kind).toBe('order')
+    expect(app.orders).toBe(1)
+  })
+
+  it('does not mutate or preview an unaffordable compound edit', async () => {
+    const app = setup({ ...profile, budget_inr: 300 })
+    const first = await app.turn(`Add one ${name} from Sweet House 27 priced at INR 184.`, {
+      ...empty, action: 'add', query: name, restaurant: 'Sweet House 27', quoted_price_inr: 184, quantity: 1,
+    })
+    expect(first.kind).toBe('preview')
+    const turnStart = app.calls.length
+    const refused = await app.turn('Add one more and show the preview.', empty, first.chat_id)
+    expect(refused).toMatchObject({ kind: 'refusal', message: expect.stringMatching(/budget.*unchanged/i) })
+    expect(app.calls.slice(turnStart).map(call => call.name)).toEqual(['view_cart', 'get_menu'])
+    expect(app.active?.intent.quantity).toBe(1)
+    expect(app.orders).toBe(0)
+  })
+
+  it('tracks only an explicit or same-chat order and clears active state after cancellation', async () => {
+    const app = setup()
+    const missing = await app.turn('Track my order.', empty)
+    expect(missing.kind).toBe('question')
+    expect(app.calls.some(call => call.name === 'track_order')).toBe(false)
+
+    const preview = await app.turn(`Add one ${name} from Sweet House 27 priced at ₹184.`, {
+      ...empty, action: 'add', query: name, restaurant: 'Sweet House 27', quoted_price_inr: 184, quantity: 1,
+    })
+    expect(preview.kind).toBe('preview')
+    const order = await app.action(preview.chat_id, 'confirm')
+    expect(order.kind).toBe('order')
+    const tracked = await app.turn('Track my order.', empty, preview.chat_id)
+    expect(tracked.message).toContain(fixtures.Order.order_id)
+    expect(app.calls.find(call => call.name === 'track_order')?.input).toEqual({ order_id: fixtures.Order.order_id })
+    const cancelled = await app.turn('Cancel my order.', empty, preview.chat_id)
+    expect(cancelled.message).toContain('is cancelled')
+    expect(app.calls.find(call => call.name === 'cancel_order')?.input).toEqual({ order_id: fixtures.Order.order_id })
+    expect(app.active).toBeNull()
+  })
+
   it('ignores unsupported model positions and honors the explicit recovered request', async () => {
     for (const position of [1, 2]) {
       const app = setup()
@@ -227,6 +337,25 @@ describe('persisted active request', () => {
     })
   })
 
+  it('repeats a named preview against the current cart after suggestions are gone', async () => {
+    const app = setup()
+    const initial = await app.turn('Find Schezwan Fried Rice under INR 300 within 30 minutes.', { ...empty, query: 'Schezwan Fried Rice' })
+    const add = await app.turn(`Add one ${name} from Sweet House 27 priced at INR 184.`, {
+      ...empty, action: 'add', query: name, restaurant: 'Sweet House 27', quoted_price_inr: 184,
+    }, initial.chat_id)
+    expect(add.kind).toBe('preview')
+    expect(app.active?.options.length).toBeGreaterThan(0)
+    const start = app.calls.length
+    for (let index = 0; index < 2; index++) {
+      const result = await app.turn(`Add exactly one ${name} from Sweet House 27, priced at INR 184. Show the order preview without placing the order.`, {
+        ...empty, action: 'preview', query: name, restaurant: 'Sweet House 27', quoted_price_inr: 184,
+      }, initial.chat_id)
+      expect(result).toMatchObject({ kind: 'preview', cart: { items: [{ dish_id: 'D0668', quantity: 1 }] } })
+    }
+    expect(app.calls.slice(start).filter(call => call.name === 'preview_order')).toHaveLength(2)
+    expect(app.calls.slice(start).some(call => call.name === 'add_to_cart' || call.name === 'place_order')).toBe(false)
+  })
+
   it('completes the seven-turn rehearsal safely with corrected selection and unavailable extraction', async () => {
     const app = setup()
     const first = await app.turn('I want one spicy Schezwan Fried Rice under INR 300, no peanuts, and it should arrive within 30 minutes.', {
@@ -250,7 +379,9 @@ describe('persisted active request', () => {
       expect(app.active?.intent.restaurant?.toLowerCase()).toBe('sweet house 27')
     }
     const seventh = await app.turn('Fried rice', { ...empty, query: 'Fried rice' }, first.chat_id)
-    expect(seventh.matches.map(m => m.restaurant.name)).toEqual(['Sweet House 27'])
+    expect(['suggestions', 'question']).toContain(seventh.kind)
+    expect(app.active?.intent).toMatchObject({ query: 'Fried rice', restaurant: null,
+      quoted_price_inr: null, budget_inr: null, max_eta: null })
     expect(app.calls.filter(c => c.name === 'add_to_cart')).toHaveLength(writes)
     expect(app.orders).toBe(0)
   })
@@ -308,7 +439,9 @@ describe('persisted active request', () => {
       ...(reason === 'eta' ? { eta_minutes: 33 } : {}),
     }
     app.catalogue(changed)
-    const result = await app.turn('Add it from Sweet House 27.', { ...empty, action: 'add', restaurant: reason === 'restaurant' ? 'Missing restaurant' : 'Sweet House 27', quoted_price_inr: reason === 'price' ? 185 : null }, initial.chat_id)
+    const request = reason === 'restaurant' ? 'Add it from Missing restaurant.'
+      : reason === 'price' ? 'Add it from Sweet House 27 priced at INR 185.' : 'Add it from Sweet House 27.'
+    const result = await app.turn(request, { ...empty, action: 'add', restaurant: reason === 'restaurant' ? 'Missing restaurant' : 'Sweet House 27', quoted_price_inr: reason === 'price' ? 185 : null }, initial.chat_id)
     expect(result.kind).toBe('question')
     expect(app.calls.some(call => call.name === 'add_to_cart')).toBe(false)
   })
@@ -358,12 +491,24 @@ describe('persisted active request', () => {
     await app.turn('Find vegetarian noodles under ₹300. I no longer want fried rice.', {
       ...empty, query: 'vegetarian noodles', diet: 'veg', budget_inr: 300,
     }, first.chat_id)
-    expect(app.active?.intent).toMatchObject({ query: 'noodles', diet: 'veg', allergens: ['peanut'], budget_inr: 300, max_eta: 30 })
+    expect(app.active?.intent).toMatchObject({ query: 'noodles', diet: 'veg', allergens: ['peanut'], budget_inr: 300, max_eta: null })
     expect(app.active?.spice_preference).toBeNull()
     expect(app.calls.filter(c => c.name === 'search_restaurants').at(-1)?.input).toMatchObject({
-      query: 'noodles', constraints: { diet: 'veg', exclude_allergens: ['peanut'], max_total_inr: 300, max_eta_minutes: 30 },
+      query: 'noodles', constraints: { diet: 'veg', exclude_allergens: ['peanut'], max_total_inr: 300 },
     })
     expect(app.calls.some(c => c.name === 'add_to_cart')).toBe(false)
+  })
+
+  it.each(['swap', 'add'] as const)('treats a topic switch over an empty cart as a search when extraction says %s', async action => {
+    const app = setup()
+    const initial = await app.turn('Find noodles from Coastal Corner 75 under INR 200.', {
+      ...empty, query: 'noodles', restaurant: 'Coastal Corner 75',
+    })
+    const changed = await app.turn('Switch to fried rice.', { ...empty, action, query: 'fried rice' }, initial.chat_id)
+    expect(changed.kind).toBe('suggestions')
+    expect(app.active?.intent).toMatchObject({ action: 'search', query: 'fried rice', restaurant: null, budget_inr: null })
+    expect(app.calls.filter(call => call.name === 'search_restaurants').at(-1)?.input.query).toBe('fried rice')
+    expect(app.calls.some(call => call.name === 'add_to_cart')).toBe(false)
   })
 
   it('clears choices on cancellation while retaining the active request limits', async () => {
@@ -400,5 +545,133 @@ describe('persisted active request', () => {
     expect(next.kind).toBe('suggestions')
     expect(app.active?.spice_preference).toBe('spicy')
     expect(app.calls.filter(c => c.name === 'search_restaurants').at(-1)!.input).not.toHaveProperty('spice')
+  })
+})
+
+describe('displayed identities and cart operations across turns', () => {
+  const group = { ...matches[1], restaurant: { ...matches[1].restaurant, name: 'Garden 42', rating: 4.7 },
+    dishes: [215, 295, 295, 415].map((price, i) => ({ ...dish, dish_id: `D1${100 + i}`,
+      name: i === 3 ? 'Chilli Potato (Large)' : 'Chilli Potato (Combo)', unit_price_inr: price, spice_level: 4 })) }
+
+  it.each(['option 1 at INR 295', 'the second one priced at ₹215', 'option 5', 'option 999',
+    '21st one', 'option 1 and option 2', 'option 0', 'the ₹99999 one', 'the large one for ₹295'])(
+    'rejects %s without losing the original list or writing the cart', async text => {
+      const app = setup()
+      app.catalogue([group])
+      const shown = await app.turn('Show me chilli potato.', { ...empty, query: 'chilli potato' })
+      const result = await app.turn(text, { ...empty, action: 'add', selected_item: 1 }, shown.chat_id)
+      expect(result.kind).toBe('question')
+      expect(result.matches).toEqual(shown.matches)
+      expect(app.calls.some(c => c.name === 'add_to_cart')).toBe(false)
+      const fixed = await app.turn('Please take option 1 at INR 215.', new Error(), shown.chat_id)
+      expect(fixed.cart?.items[0]?.dish_id).toBe(group.dishes[0].dish_id)
+    })
+
+  it.each(['the best lentils', 'I want the best lentils', 'best', 'lentil', null])(
+    'grounds a ranked query even when extraction returns %s', async query => {
+      const app = setup()
+      const result = await app.turn('I want the best lentils.', { ...empty, action: 'clarify', query })
+      expect(result.kind).toBe('suggestions')
+      expect(app.calls.at(-1)?.input.query).toBe('lentils')
+    })
+
+  it.each(['search', 'add', 'clarify'] as const)('keeps plain read-only searches free of unsupported filters for %s', async action => {
+    const app = setup()
+    const first = await app.turn('Show me lentils.', { ...empty, action, query: 'lentils.', restaurant: 'lentils', spice: 5, min_rating: 5 })
+    expect(first.kind).toBe('suggestions')
+    expect(app.active?.intent).toMatchObject({ query: 'lentils', min_rating: null, spice: null, restaurant: null })
+    const ranked = await app.turn('I want the fastest lentils.', { ...empty, action, query: 'fastest lentils', min_rating: 5 }, first.chat_id)
+    expect(ranked.kind).toBe('suggestions')
+    expect(app.active?.intent.min_rating).toBeNull()
+    expect(app.calls.some(c => c.name === 'add_to_cart')).toBe(false)
+  })
+
+  it('handles a known restaurant correction and a topic switch without model access', async () => {
+    const app = setup()
+    app.catalogue([group])
+    const first = await app.turn('Show me chilli potato from Garden 42 under 450.', {
+      ...empty, query: 'chilli potato', restaurant: 'Garden 42',
+    })
+    const corrected = await app.turn('I meant Garden 42.', new Error(), first.chat_id)
+    expect(corrected.kind).toBe('suggestions')
+    expect(app.active?.intent).toMatchObject({ query: 'chilli potato', budget_inr: 450 })
+    await app.turn('Switch to mushroom soup.', new Error(), first.chat_id)
+    expect(app.active?.intent).toMatchObject({ query: 'mushroom soup', budget_inr: null, restaurant: null })
+    expect(app.complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not treat a price question or conditional edit as a choice', async () => {
+    const app = setup()
+    app.catalogue([group])
+    const first = await app.turn('Find chilli potato.', { ...empty, query: 'chilli potato' })
+    await app.turn('What is the price of option 1?', { ...empty, action: 'add' }, first.chat_id)
+    await app.turn('Add the first one only if delivery is free.', { ...empty, action: 'add' }, first.chat_id)
+    expect(app.calls.some(c => c.name === 'add_to_cart')).toBe(false)
+  })
+
+  it('keeps the ordered narrowed list across clarifications and resolves by ID without another search', async () => {
+    const app = setup()
+    app.catalogue([group])
+    const first = await app.turn('Find chilli potato under 900 within 40 minutes.', { ...empty, query: 'chilli potato' })
+    const next = await app.turn('Add two combos from Garden 42.', new Error(), first.chat_id)
+    expect(next.kind).toBe('question')
+    expect(next.matches[0].dishes).toHaveLength(3)
+    const narrowed = await app.turn('The INR 295 one.', new Error(), first.chat_id)
+    expect(narrowed.matches[0].dishes.map(d => d.dish_id)).toEqual(['D1101', 'D1102'])
+    expect(app.active?.options.map(o => o.dish_id)).toEqual(['D1101', 'D1102'])
+    app.catalogue([{ ...group, dishes: [...group.dishes].reverse() }])
+    const result = await app.turn('Second one.', new Error(), first.chat_id)
+    expect(result.cart?.items).toMatchObject([{ dish_id: 'D1102', quantity: 2 }])
+    expect(result.trace.map(t => t.tool)).toEqual(['view_cart', 'get_menu', 'add_to_cart', 'view_cart', 'preview_order'])
+    expect(app.complete).toHaveBeenCalledTimes(1)
+    expect(app.orders).toBe(0)
+  })
+
+  it.each(['rating', 'spice', 'closed'] as const)('rechecks %s after the menu changes', async field => {
+    const app = setup()
+    app.catalogue([group])
+    const first = await app.turn('Find chilli potato with spice level 4 and minimum rating 4.', {
+      ...empty, query: 'chilli potato', spice: 4, min_rating: 4,
+    })
+    const changed = structuredClone(group)
+    if (field === 'rating') changed.restaurant.rating = 3
+    if (field === 'spice') changed.dishes[0].spice_level = 2
+    if (field === 'closed') changed.restaurant.is_open = false
+    app.catalogue([changed])
+    const result = await app.turn('Option 1.', new Error(), first.chat_id)
+    expect(result.message).toMatch(new RegExp(field, 'i'))
+    expect(result.trace.some(t => t.tool === 'add_to_cart')).toBe(false)
+  })
+
+  it('drops old options after an unsuccessful search and never reuses the model position', async () => {
+    const app = setup()
+    app.catalogue([group])
+    const first = await app.turn('Find chilli potato, no peanuts.', { ...empty, query: 'chilli potato', allergens: ['peanut'] })
+    app.catalogue([])
+    await app.turn('Switch to soup.', { ...empty, action: 'swap', query: 'soup' }, first.chat_id)
+    expect(app.active?.options).toEqual([])
+    expect(app.active?.intent.allergens).toEqual(['peanut'])
+    app.catalogue([group])
+    const stale = await app.turn('Pick option 1.', { ...empty, action: 'add', selected_item: 1 }, first.chat_id)
+    expect(stale.kind).toBe('question')
+    expect(app.calls.some(c => c.name === 'add_to_cart')).toBe(false)
+  })
+
+  it('distinguishes item numbers from absolute and relative amounts, then verifies order identity', async () => {
+    const app = setup()
+    app.catalogue([matches[1]])
+    const initial = await app.turn('Find fried rice.', { ...empty, query: 'fried rice' })
+    const send = (text: string) => app.turn(text, new Error(), initial.chat_id)
+    for (const [text, quantity] of [['Pick the first one.', 1], ['Make it three.', 3], ['Reduce by two.', 1],
+      ['Set item 1 to two.', 2], ['Increase the quantity by one.', 3], ['Two more, then preview my order.', 5]] as const) {
+      const result = await send(text)
+      expect(result.cart?.items[0]?.quantity, text).toBe(quantity)
+      expect(app.orders).toBe(0)
+    }
+    const order = await send('Confirm my order.')
+    expect(order.order?.items[0].quantity).toBe(5)
+    expect((await send('Cancel my order 123.')).kind).toBe('question')
+    expect(app.calls.some(c => c.name === 'cancel_order')).toBe(false)
+    expect(app.orders).toBe(1)
   })
 })

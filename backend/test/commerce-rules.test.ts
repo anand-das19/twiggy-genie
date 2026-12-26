@@ -29,7 +29,8 @@ beforeAll(async () => {
     (restaurant_id, name, city, cuisine, lat, lng, rating, open_hours, is_open, price_band)
     VALUES ('R970', 'Fixture Foods', $1, 'South Indian', $2, $3, 4.8, '10:00-23:00', true, 1),
            ('R971', 'Second Fixture', $1, 'South Indian', $2, $3, 4.1, '10:00-23:00', true, 1),
-           ('R972', 'Closed Fixture', $1, 'South Indian', $2, $3, 4.8, '10:00-23:00', false, 1)
+           ('R972', 'Closed Fixture', $1, 'South Indian', $2, $3, 4.8, '10:00-23:00', false, 1),
+           ('R973', 'Evening Fixture', $1, 'South Indian', $2, $3, 4.8, '18:00-02:00', true, 1)
   `, [fixtures.Profile.city, fixtures.Profile.lat, fixtures.Profile.lng]);
   catalogFixturesInserted = true;
   await database.query(`INSERT INTO dishes
@@ -38,7 +39,10 @@ beforeAll(async () => {
            ('D9701', 'R970', 'Fixture Dosa', 'veg', false, '{}', 120, 15, 2, 4.4),
            ('D9702', 'R970', 'Fixture Eggs', 'egg', false, '{}', 110, 10, 2, 4.3),
            ('D9710', 'R971', 'Alternate Fixture', 'veg', true, '{}', 90, 13, 1, 4.5),
-           ('D9720', 'R972', 'Closed Dish', 'veg', true, '{}', 100, 12, 1, 4.5)
+           ('D9720', 'R972', 'Closed Dish', 'veg', true, '{}', 100, 12, 1, 4.5),
+           ('D9730', 'R973', 'Evening Idli', 'veg', true, '{}', 100, 12, 1, 4.5),
+           ('D9780', 'R970', 'Fixture Peanut Eggs', 'egg', false, '{peanut}', 110, 10, 2, 4.3),
+           ('D9781', 'R970', 'Fixture Unknown Recipe', 'veg', true, '{peanut,peanut}', 100, 10, 1, 4.3)
   `);
   await database.query(`INSERT INTO dishes
     (dish_id, restaurant_id, name, veg_type, jain_friendly, allergens, unit_price_inr, prep_minutes, spice_level, rating)
@@ -57,6 +61,7 @@ it("uses effective availability in catalogue and rejects a placement after closi
   const user = await account();
   now = Date.parse("2027-01-01T17:30:00Z");
   const closedMenu = await commerce.execute("getMenu", user, { restaurant_id: "R001" });
+  expect(closedMenu.restaurant.is_open).toBe(false);
   expect(closedMenu.dishes[0].blocked_reason).toBe("RESTAURANT_CLOSED");
   const closedSearch = await commerce.execute("searchRestaurants", user, { query: "Chaat Hub 1" });
   expect(closedSearch.matches.some(({ restaurant }) => restaurant.restaurant_id === "R001")).toBe(false);
@@ -84,7 +89,7 @@ afterAll(async () => {
   if (!database) return;
   try {
     if (catalogFixturesInserted) {
-      const restaurantIds = ["R970", "R971", "R972"];
+      const restaurantIds = ["R970", "R971", "R972", "R973"];
       await database.query("DELETE FROM dishes WHERE restaurant_id = ANY($1::text[])", [restaurantIds]);
       await database.query("DELETE FROM restaurants WHERE restaurant_id = ANY($1::text[])", [restaurantIds]);
     }
@@ -107,6 +112,106 @@ async function evaluation(budget: number) {
   createdUsers.push(context.user_id);
   return { context, authorization: `Bearer ${token}` };
 }
+
+it("reports no candidates and each catalogue rejection using the existing search rules", async () => {
+  const user = await account();
+  await createProfiles(database).put(user.user_id, { ...fixtures.Profile, diet: "any", allergens: [], budget_inr: 3000 });
+  const search = (input: unknown) => commerce.searchWithDiagnostics(user, input);
+  expect(await search({ query: "No such fixture recipe" })).toEqual({
+    matches: [],
+    diagnostics: {
+      candidate_count: 0, eligible_count: 0, rejected_count: 0, multiple_restriction_count: 0, rejected_counts: {},
+    },
+  });
+  for (const [input, reason] of [
+    [{ query: "Closed Dish" }, "RESTAURANT_CLOSED"],
+    [{ query: "Fixture Rice", max_price: 99 }, "BUDGET_EXCEEDED"],
+    [{ query: "Fixture Rice", quantity: 2, constraints: { max_total_inr: 199 } }, "BUDGET_EXCEEDED"],
+    [{ query: "Fixture Rice", max_eta: 9 }, "ETA_EXCEEDED"],
+    [{ query: "Fixture Rice", constraints: { max_eta_minutes: 9 } }, "ETA_EXCEEDED"],
+    [{ query: "Fixture Eggs", veg: true }, "DIET_BLOCKED"],
+    [{ query: "Fixture Peanut Eggs", constraints: { exclude_allergens: ["peanut"] } }, "ALLERGEN_BLOCKED"],
+    [{ query: "Fixture Unknown Recipe" }, "UNKNOWN_FOOD_DATA"],
+  ] as const) {
+    expect(await search(input)).toEqual({
+      matches: [],
+      diagnostics: {
+        candidate_count: 1, eligible_count: 0, rejected_count: 1, multiple_restriction_count: 0,
+        rejected_counts: { [reason]: 1 },
+      },
+    });
+  }
+  const input = { query: "Fixture Rice", max_price: 100, max_eta: 10 };
+  const result = await search(input);
+  const legacy = await commerce.execute("searchRestaurants", user, input);
+  expect(legacy).toEqual({ matches: result.matches });
+  expect(getValidator("SearchResult")(legacy)).toBe(true);
+  expect(result.matches[0].dishes[0].dish_id).toBe("D9700");
+  expect(result.diagnostics).toEqual({
+    candidate_count: 1, eligible_count: 1, rejected_count: 0, multiple_restriction_count: 0, rejected_counts: {},
+  });
+}, 15_000);
+
+it("counts all blockers per dish and eligible dishes before result limits", async () => {
+  const user = await account();
+  const input = {
+    query: "Fixture Peanut Eggs", max_price: 109, max_eta: 9,
+    constraints: { diet: "veg", exclude_allergens: ["peanut"] },
+  };
+  expect(await commerce.searchWithDiagnostics(user, input)).toEqual({
+    matches: [],
+    diagnostics: {
+      candidate_count: 1, eligible_count: 0, rejected_count: 1, multiple_restriction_count: 1,
+      rejected_counts: { ALLERGEN_BLOCKED: 1, DIET_BLOCKED: 1, BUDGET_EXCEEDED: 1, ETA_EXCEEDED: 1 },
+    },
+  });
+  const mixed = await commerce.searchWithDiagnostics(user, { query: "Fixture", veg: true });
+  expect(mixed.diagnostics.rejected_counts.DIET_BLOCKED).toBeGreaterThan(0);
+  expect(mixed.diagnostics.eligible_count).toBeGreaterThan(0);
+  expect(mixed.matches.flatMap(({ dishes }) => dishes).every(({ veg_type }) => veg_type === "veg")).toBe(true);
+  const limited = await commerce.searchWithDiagnostics(user, { query: "Extra Test Item" });
+  expect(limited.diagnostics).toEqual({
+    candidate_count: 21, eligible_count: 21, rejected_count: 0, multiple_restriction_count: 0, rejected_counts: {},
+  });
+  expect(limited.matches[0].dishes).toHaveLength(5);
+}, 15_000);
+
+it("reports opening and closing boundaries for daytime and overnight fixtures", async () => {
+  const user = await account();
+  for (const [query, instant, open] of [
+    ["Fixture Rice", "04:29:59", false], ["Fixture Rice", "04:30:00", true],
+    ["Fixture Rice", "17:29:59", true], ["Fixture Rice", "17:30:00", false],
+    ["Evening Idli", "12:29:59", false], ["Evening Idli", "12:30:00", true],
+    ["Evening Idli", "18:30:00", true], ["Evening Idli", "20:29:59", true],
+    ["Evening Idli", "20:30:00", false],
+  ] as const) {
+    now = Date.parse(`2027-01-01T${instant}Z`);
+    const { diagnostics, matches } = await commerce.searchWithDiagnostics(user, { query });
+    expect(matches).toHaveLength(open ? 1 : 0);
+    expect(diagnostics).toEqual({
+      candidate_count: 1, eligible_count: open ? 1 : 0, rejected_count: open ? 0 : 1,
+      multiple_restriction_count: 0, rejected_counts: open ? {} : { RESTAURANT_CLOSED: 1 },
+    });
+  }
+}, 15_000);
+
+it("scopes diagnostics to the caller's saved profile and rejects injected account IDs", async () => {
+  const lowBudget = await account(99);
+  const eligible = await account(100);
+  const otherCity = await account(100);
+  const noProfile = await account(null, false);
+  await createProfiles(database).put(otherCity.user_id, { ...fixtures.Profile, city: "Delhi", budget_inr: 100 });
+  const input = { query: "Fixture Rice" };
+  const results = await Promise.all([
+    commerce.searchWithDiagnostics(lowBudget, input), commerce.searchWithDiagnostics(eligible, input),
+    commerce.searchWithDiagnostics(otherCity, input),
+  ]);
+  expect(results.map(({ diagnostics }) => [diagnostics.candidate_count, diagnostics.eligible_count, diagnostics.rejected_counts]))
+    .toEqual([[1, 0, { BUDGET_EXCEEDED: 1 }], [1, 1, {}], [0, 0, {}]]);
+  await expect(commerce.searchWithDiagnostics(noProfile, input)).rejects.toMatchObject({ code: "PROFILE_REQUIRED" });
+  expect(() => commerce.searchWithDiagnostics(lowBudget, { ...input, user_id: eligible.user_id }))
+    .toThrow(expect.objectContaining({ code: "VALIDATION" }));
+}, 15_000);
 
 it("uses the profile, search filters, ranking, estimates, and food reasons for the seeded catalog", async () => {
   const noProfile = await account(null, false);

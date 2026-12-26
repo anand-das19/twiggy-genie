@@ -1,11 +1,13 @@
 import type { PoolClient } from "pg";
 import type { AuthContext } from "./auth.js";
-import { findRestaurant, getMenu, searchRestaurants, type DishRow, type RestaurantRow } from "./catalog.js";
+import {
+  findRestaurant, getMenu, searchRestaurants, type DishRow, type RestaurantRow, type SearchWithDiagnostics,
+} from "./catalog.js";
 import { ApiError } from "./errors.js";
 import type { Payloads } from "./payloads.js";
 import {
   confirmationLifetimeMs, foodBlock, highValueThreshold, isRestaurantAvailable, maxCartLines, maxCartTotal, maxEta,
-  mergeConstraints, restrictions, travelMinutes,
+  mergeConstraints, orderLimitBlocks, restrictions, travelMinutes,
 } from "./policy.js";
 import { profileColumns } from "./profile.js";
 import { getValidator } from "./schemas.js";
@@ -111,8 +113,7 @@ function cartDetails(profile: Profile, restaurant: RestaurantRow | null, dishes:
   const limits = restrictions(profile, constraints);
   const available = isRestaurantAvailable(restaurant, now);
   const food = dishes.map((dish) => foodBlock(available, dish, limits)).find((reason) => reason !== null);
-  const block = restaurant.city !== profile.city ? "NOT_FOUND" : food ??
-    (total > limits.total ? "BUDGET_EXCEEDED" : eta > limits.eta ? "ETA_EXCEEDED" : null);
+  const block = restaurant.city !== profile.city ? "NOT_FOUND" : food ?? orderLimitBlocks(total, eta, limits).at(0) ?? null;
   return { items, total, eta, block } as const;
 }
 
@@ -310,9 +311,16 @@ export function createCommerce({ connect, clock }: CommerceDependencies) {
     }, cancel ? "write" : "read");
   }
 
+  function search(userId: string, input: Input<"searchRestaurants">): Promise<SearchWithDiagnostics> {
+    return transaction(async (client) =>
+      searchRestaurants(client, requireProfile(await loadProfile(client, userId)), input, clock()), "read");
+  }
+
   const operations: { [Id in CommerceOperation]: (userId: string, input: Input<Id>) => Promise<CommerceResults[Id]> } = {
-    searchRestaurants: (userId, input) => transaction(async (client) =>
-      searchRestaurants(client, requireProfile(await loadProfile(client, userId)), input, clock()), "read"),
+    searchRestaurants: async (userId, input) => {
+      const { matches } = await search(userId, input);
+      return { matches };
+    },
     getMenu: (userId, input) => transaction(async (client) =>
       getMenu(client, requireProfile(await loadProfile(client, userId)), input, clock()), "read"),
     editCart, viewCart, previewOrder,
@@ -332,6 +340,9 @@ export function createCommerce({ connect, clock }: CommerceDependencies) {
     execute<Id extends CommerceOperation>(operation: Id, auth: AuthContext, input: unknown): Promise<CommerceResults[Id]> {
       const payload = validate(operation, input);
       return operations[operation](auth.user_id, payload);
+    },
+    searchWithDiagnostics(auth: AuthContext, input: unknown): Promise<SearchWithDiagnostics> {
+      return search(auth.user_id, validate("searchRestaurants", input));
     },
     place(auth: AuthContext, input: unknown) {
       return placeOrder(auth.user_id, validate("placeOrder", input));

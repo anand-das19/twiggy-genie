@@ -1,18 +1,19 @@
 import { intentSchema, InvalidIntentError, parseIntent, searchQueryLimit } from './intent.js'
 import type { Intent } from './intent.js'
 import type { Model, ModelResponse } from './model.js'
-import type { Payloads } from './ports.js'
+import type { Payloads, ToolOutput } from './ports.js'
 import { buildIntentPrompt } from './prompt.js'
-import { searchIntent } from './search-intent.js'
-import { displayOptions, mergeRequest, readActiveRequest } from './active-request.js'
+import { searchIntent, switchedTopic } from './search-intent.js'
+import { displayOptions, mergeRequest, readActiveRequest, restaurantCorrection } from './active-request.js'
 import type { ActiveRequest } from './active-request.js'
 import { explicitDishName, hasVariantSuffix, sameName, variantBase } from './dish-name.js'
-import { mentionsName, userSelection } from './selection-reference.js'
+import { contextualSelection, mentionsName } from './selection-reference.js'
+import { explainEmptySearch, neutralEmptySearch } from './search-explanation.js'
 
 type Matches = Payloads['SearchResult']['matches']
 export type SavedRestrictions = Pick<Payloads['Profile'], 'diet' | 'allergens' | 'budget_inr'>
 type SearchClient = {
-  call(name: 'search_restaurants', input: Payloads['Search']): Promise<Payloads['SearchResult']>
+  call(name: 'search_restaurants', input: Payloads['Search']): Promise<ToolOutput<'search_restaurants'>>
 }
 
 interface IntentTurnInput {
@@ -41,6 +42,10 @@ type IntentTurnResult = Resolution & {
 }
 
 const dietRank = { any: 0, nonveg: 0, egg: 1, eggetarian: 1, veg: 2, jain: 3 } satisfies Record<Payloads['Diet'], number>
+const intentSchemaWithoutPosition = {
+  ...intentSchema,
+  properties: { ...intentSchema.properties, selected_item: { type: 'null' } },
+}
 
 function diagnostic(event: Record<string, unknown>) {
   if (process.env.AI_DIAGNOSTICS !== 'true') return
@@ -56,7 +61,7 @@ function lowerLimit(...limits: (number | null | undefined)[]) {
   return defined.length ? Math.min(...defined) : undefined
 }
 
-function mergeRestrictions(intent: Intent, profile: SavedRestrictions, cart: Payloads['Constraints'] = {}) {
+export function mergeRestrictions(intent: Intent, profile: SavedRestrictions, cart: Payloads['Constraints'] = {}) {
   const savedDiet = stricterDiet(profile.diet, cart.diet ?? 'any')
   const diet = stricterDiet(savedDiet, intent.diet ?? 'any')
   const allergens = new Set([...profile.allergens, ...(cart.exclude_allergens ?? []), ...(intent.allergens ?? [])])
@@ -102,25 +107,69 @@ export async function runIntentTurn(
   input: IntentTurnInput,
 ): Promise<IntentTurnResult> {
   const activeRequest = /\b(start over|new request|new order|forget that)\b/i.test(input.text) ? null : input.activeRequest
-  const previousDishes = (input.previousMatches ?? []).flatMap((match) => match.dishes)
+  const matchesShown = activeRequest || !input.saveRequest ? input.previousMatches ?? [] : []
+  const previousDishes = matchesShown.flatMap(match => match.dishes)
+  const choice = contextualSelection(input.text, matchesShown)
+  const direct = activeRequest && previousDishes.length > 0 && choice.complete
+  const noUsage = { input_tokens: 0, output_tokens: 0 }
+  const invalidPrice = choice.prices.some(price => price < 1 || price > 50000)
+  if (direct && (choice.quantityError || invalidPrice)) return {
+    kind: 'question', message: invalidPrice ? 'That price is outside the catalogue range.' : 'Choose a quantity from 1 to 20.',
+    matches: matchesShown, intent: activeRequest.intent,
+    constraints: mergeRestrictions(activeRequest.intent, input.profile, input.cart?.constraints).constraints, usage: noUsage,
+  }
   const cartLineCount = input.cart?.items.length ?? 0
+  const ordinalReference = choice.ordinalRef
   const prompt = buildIntentPrompt(input.text, {
     suggestionCount: previousDishes.length, cartLineCount,
     ...(activeRequest ? { request: activeRequest.intent } : {}),
   })
-  const { value, usage } = await model.complete({
+  if (input.saveRequest && activeRequest && !matchesShown.length && choice.hasOrdinal && choice.complete) {
+    return { kind: 'question', message: 'There is no current list. Please name the dish and restaurant.',
+      intent: activeRequest.intent, constraints: mergeRestrictions(activeRequest.intent, input.profile, input.cart?.constraints).constraints, usage: noUsage }
+  }
+  const correction = restaurantCorrection(input.text)
+  const knownRestaurant = correction && activeRequest?.intent.query
+    && [activeRequest.intent.restaurant, ...matchesShown.map(m => m.restaurant.name)].some(name => name && sameName(name, correction))
+  const topic = knownRestaurant ? { ...activeRequest!.intent, action: 'search', restaurant: correction, selected_item: null }
+    : switchedTopic(input.text)
+  const { value, usage } = topic ? { value: topic, usage: noUsage } : direct ? {
+    value: { ...activeRequest.intent, action: 'add', selected_item: null, quantity: choice.quantity,
+      query: null, restaurant: null, quoted_price_inr: null }, usage: noUsage,
+  } : await model.complete({
     prompt,
-    responseSchema: intentSchema,
+    responseSchema: ordinalReference.position === null ? intentSchemaWithoutPosition : intentSchema,
     ...(input.signal ? { signal: input.signal } : {}),
   })
   let parsed = parseIntent(value)
-  const explicitName = explicitDishName(parsed.query, input.text, input.previousMatches ?? [])
-  if (explicitName && ['search', 'add', 'swap'].includes(parsed.action)) {
+  // A qualified topic switch still needs extraction, but does not authorize a cart replacement.
+  const topicSwitch = /^\s*(?:please\s+)?switch\s+(?:my search\s+)?to\s+/i
+  if (parsed.query && topicSwitch.test(input.text)
+    && !/\b(?:add|remove|replace|swap|cart|order|checkout)\b/i.test(input.text)
+    && ['add', 'swap', 'search', 'clarify'].includes(parsed.action)) {
+    parsed = { ...parsed, action: 'search', query: parsed.query.replace(topicSwitch, '').trim() || null }
+  }
+  if (/^\s*(?:please\s+)?(?:find|show me|search(?: for)?|look (?:for|up))\b/i.test(input.text)
+    && !/\b(?:add|remove|replace|swap|cart|order|checkout|preview)\b/i.test(input.text)
+    && input.saveRequest
+    && ['add', 'swap', 'remove', 'set_quantity'].includes(parsed.action)) parsed = { ...parsed, action: 'search' }
+  const explicitName = explicitDishName(parsed.query, input.text, matchesShown)
+  if (explicitName && ['search', 'add', 'swap', 'preview'].includes(parsed.action)) {
     parsed = { ...parsed, query: explicitName.name }
   }
-  const reference = userSelection(input.text)
-  const explicitQuery = parsed.query && mentionsName(input.text, parsed.query)
-    && (!parsed.restaurant || !sameName(parsed.query, parsed.restaurant)) ? parsed.query : null
+  const cartReference = ['remove', 'set_quantity', 'swap'].includes(parsed.action)
+  const useDisplayed = !cartReference && (direct || ordinalReference.position !== null
+    || (choice.recognized && previousDishes.length > 0 && parsed.action === 'add'
+      && (!parsed.query || previousDishes.some(d => mentionsName(d.name, parsed.query!)))))
+  const reference = useDisplayed && activeRequest ? choice : ordinalReference
+  const mentionedRestaurant = matchesShown.find(({ restaurant }) => mentionsName(input.text, restaurant.name))?.restaurant.name
+  // A price phrase can identify a displayed dish without naming it.
+  const dishText = reference.position === null ? input.text
+    : input.text.replace(/(?:₹|\bINR\s*|\bRs\.?\s*)\s*\d+\b(?:\s+one\b)?/gi, ' ')
+  const isReferenceWord = /^(?:(?:the|that)\s+)?(?:one|dish|item|option|choice)\b[.!?]?$/i
+  const explicitQuery = parsed.query && !isReferenceWord.test(parsed.query) && mentionsName(dishText, parsed.query)
+    && ![parsed.restaurant, mentionedRestaurant].some(restaurant => restaurant && sameName(parsed.query!, restaurant))
+    ? parsed.query : null
   const mentionedDishes = previousDishes.filter(dish => mentionsName(input.text, dish.name))
   const specificNames = mentionedDishes.filter(dish => !mentionedDishes.some(other =>
     !sameName(other.name, dish.name) && mentionsName(other.name, dish.name)))
@@ -128,20 +177,34 @@ export async function runIntentTurn(
   parsed = { ...parsed, selected_item: reference.position,
     ...(!explicitQuery && (['remove', 'set_quantity'].includes(parsed.action)
       || (reference.position !== null && ['search', 'add'].includes(parsed.action))) ? { query: null } : {}) }
-  const mentionedRestaurant = input.previousMatches?.find(({ restaurant }) => input.text.toLowerCase().includes(restaurant.name.toLowerCase()))?.restaurant.name
-  const from = /\bfrom\s+(.+?)(?=\s+(?:priced|costing|to my|and show)|[,!?]|$)/i.exec(input.text)?.[1]
-  const quote = /\b(?:priced at|price of|costing)\s*(?:INR|Rs\.?|₹)?\s*(\d+)/i.exec(input.text)?.[1]
+  const from = /\bfrom\s+(.+?)(?=\s+(?:priced|price|costing|costs?|to my|and\s+(?:show|add|preview|remove|set|track|confirm)|then\b|with\b|under\b|within\b)|[,!?]|$)/i.exec(input.text)?.[1]
+  const parsedRestaurant = parsed.restaurant && mentionsName(input.text, parsed.restaurant) ? parsed.restaurant : null
+  const quote = /\b(?:priced at|price of|costing|costs?)\s*(?:INR|Rs\.?|₹)?\s*([0-9]{1,5})\b/i.exec(input.text)
+  if ((invalidPrice || choice.quantityError) && parsed.action === 'add') return {
+    kind: 'question', message: invalidPrice ? 'That price is outside the catalogue range.' : 'Choose a quantity from 1 to 20.',
+    intent: parsed, constraints: mergeRestrictions(parsed, input.profile, input.cart?.constraints).constraints, usage,
+  }
+  const quantityWord = '(one|a|an|two|three|four|five|six|seven|eight|nine|ten|[0-9]{1,2})'
+  const statedQuantity = new RegExp(`^\\s*(?:please\\s+)?(?:add|put|order|get me)\\s+(?:exactly\\s+)?${quantityWord}\\b`, 'i').exec(input.text)?.[1]?.toLowerCase()
+    ?? new RegExp(`\\b(?:quantity|qty)\\s*(?:to|of|=)?\\s*${quantityWord}\\b`, 'i').exec(input.text)?.[1]
+  const quantityNumber = statedQuantity === 'a' || statedQuantity === 'an' || statedQuantity === 'one' ? 1
+    : statedQuantity ? ({ two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }[statedQuantity] ?? Number(statedQuantity)) : null
   parsed = parseIntent({ ...parsed,
-    ...(parsed.restaurant || (!mentionedRestaurant && !from) ? {} : { restaurant: mentionedRestaurant ?? from ?? null }),
-    ...(parsed.quoted_price_inr || !quote ? {} : { quoted_price_inr: Number(quote) }),
+    restaurant: mentionedRestaurant ?? (from ? from.trim() : parsedRestaurant),
+    quoted_price_inr: quote ? Number(quote[1]) : choice.prices.length === 1 && parsed.action === 'add' ? choice.prices[0] : null,
+    quantity: direct ? choice.quantity : quantityNumber,
   })
   const normalized = searchIntent(parsed, input.text)
   const useNormalizedIntent = ['search', 'add', 'swap'].includes(parsed.action) || normalized.intent.action !== parsed.action
   const effectiveParsed = useNormalizedIntent ? normalized.intent : parsed
-  const request = mergeRequest(effectiveParsed, activeRequest ?? null, input.text)
+  const selecting = useDisplayed && !!activeRequest && previousDishes.length > 0
+  const request = mergeRequest(selecting ? { ...effectiveParsed, action: 'add', query: null } : effectiveParsed, activeRequest ?? null, input.text)
   if (!readActiveRequest(request)) throw new InvalidIntentError()
-  input.saveRequest?.(request)
-  const mergedIntent = input.saveRequest ? request.intent : effectiveParsed
+  if (!selecting && ['search', 'add', 'swap'].includes(effectiveParsed.action) && !choice.hasOrdinal) {
+    displayOptions(request, [], input.now ?? Date.now())
+    input.saveRequest?.(request)
+  }
+  const mergedIntent = request.intent
   // Cart-line edits must not inherit a previous food query as their target.
   const intent = ['remove', 'set_quantity'].includes(parsed.action)
     ? { ...mergedIntent, query: parsed.query, selected_item: parsed.selected_item } : mergedIntent
@@ -153,7 +216,45 @@ export async function runIntentTurn(
     allergen_count: parsed.allergens?.length ?? 0, quantity: parsed.quantity, selected_item: parsed.selected_item,
     normalized_action: normalized.intent.action, ranking: normalized.ranking })
 
-  if (reference.conflict) return { ...result, kind: 'question', message: 'Please choose one option or name the dish.' }
+  if (choice.hasOrdinal && !cartReference && (choice.information || (!direct && parsed.action !== 'add'))) {
+    return { ...result, kind: 'question', message: 'Please specify the dish and the action you want.', matches: matchesShown }
+  }
+  if (!previousDishes.length && input.saveRequest && action === 'add' && choice.complete && !explicitQuery
+    && !specificNames.length && !choice.hasOrdinal && !parsed.restaurant) {
+    return { ...result, kind: 'question', message: 'Please name the dish and restaurant. There is no current list.' }
+  }
+  if (choice.prices.length > 1 && action === 'add') return { ...result, kind: 'question', message: 'Please specify a single price for this dish.' }
+  if (!cartReference && choice.hasOrdinal && input.saveRequest && !selecting) {
+    return { ...result, kind: 'question', message: 'There is no current list. Please name the dish and restaurant.' }
+  }
+  if (selecting) {
+    const expires = activeRequest.selection_expires_at
+    if (!expires || Date.parse(expires) <= (input.now ?? Date.now())) {
+      displayOptions(activeRequest, [], input.now ?? Date.now())
+      return { ...result, kind: 'question', message: 'Those choices expired. Please name the dish and restaurant again.' }
+    }
+    const rows = matchesShown.flatMap(m => m.dishes.map(d => ({ restaurant: m.restaurant, dish: d })))
+    if (rows.length !== activeRequest.options.length || rows.some(({ restaurant, dish }, i) => {
+      const saved = activeRequest.options[i]
+      return saved.restaurant_id !== restaurant.restaurant_id || saved.dish_id !== dish.dish_id
+        || saved.unit_price_inr !== dish.unit_price_inr
+    })) return { ...result, kind: 'question', message: 'The choices changed. Please search again.' }
+    if (choice.conflict || choice.ambiguous) {
+      const narrowed = !choice.conflict && choice.matches.length > 0
+      const matches = narrowed ? choice.matches : matchesShown
+      if (narrowed) {
+        displayOptions(request, matches, input.now ?? Date.now())
+        request.selection_expires_at = expires
+        input.saveRequest?.(request)
+      }
+      const message = choice.hasOrdinal && choice.grouped ? 'These groups contain multiple dishes. Please specify a dish, restaurant and price.'
+        : choice.outOfRange ? 'That position is outside the displayed list. Please choose a displayed item.'
+        : narrowed ? 'Several dishes match. Which dish, restaurant and price do you want?'
+        : 'No displayed dish matches all the references. Please choose one dish, restaurant and price.'
+      return { ...result, kind: 'question', matches, message }
+    }
+  }
+  if (reference.conflict) return { ...result, kind: 'question', message: 'The references identify different choices. Please name one item.' }
 
   if (action !== 'search' && action !== 'add' && action !== 'swap') {
     return { ...result, ...clarifyCartIntent(intent, cartLineCount) }
@@ -163,6 +264,20 @@ export async function runIntentTurn(
   }
   if (normalized.requiresSpiceQuestion) {
     return { ...result, kind: 'question', message: 'What minimum spice level from 1 to 5 do you require?' }
+  }
+
+  // Search rows and refreshed menu rows must meet the same restrictions.
+  function rejection(restaurant: Matches[number]['restaurant'], dish: Payloads['Dish'], count: number) {
+    if (!restaurant.is_open || dish.blocked_reason === 'RESTAURANT_CLOSED') return 'The restaurant is closed. Please choose another restaurant.'
+    if (intent.min_rating !== null && restaurant.rating < intent.min_rating) return 'The restaurant rating is below your minimum.'
+    if (intent.spice !== null && dish.spice_level < intent.spice) return 'The spice level is below your minimum.'
+    if (dish.blocked_reason === 'UNKNOWN_FOOD_DATA' || !Array.isArray(dish.allergens)) return 'The menu has incomplete food restriction data.'
+    if (dish.blocked_reason === 'DIET_BLOCKED' || !fitsDiet(dish, diet)) return 'This dish does not meet your diet restrictions.'
+    if (dish.blocked_reason === 'ALLERGEN_BLOCKED' || dish.allergens.some(a => allergens.has(a))) return 'This dish contains an allergen you exclude.'
+    if (dish.unit_price_inr * count > (constraints.max_total_inr ?? Infinity)) return 'This quantity exceeds your budget.'
+    if (dish.eta_minutes > (constraints.max_eta_minutes ?? Infinity)) return 'The delivery estimate exceeds your time limit.'
+    if (!dish.allowed || dish.blocked_reason !== null) return 'This menu item is no longer eligible. Please choose another dish.'
+    return null
   }
 
   let selected: Payloads['Dish'] | undefined
@@ -176,29 +291,28 @@ export async function runIntentTurn(
   } else if (position !== null) {
     if (input.saveRequest && !activeRequest) return { ...result, kind: 'question', message: 'Please name the dish and restaurant for this new request.' }
     if (activeRequest) {
-      if (!input.getMenu) return { ...result, kind: 'question', message: 'Please name the dish and restaurant.' }
-      const options = activeRequest.options
-      const grouped = new Set(options.map(option => option.restaurant_id)).size
-      if (grouped > 1 && grouped !== options.length) {
-        return { ...result, kind: 'question', message: 'Please give the dish and restaurant name. The displayed groups contain multiple dishes.' }
+      const option = activeRequest.options[position - 1]
+      const displayed = previousDishes[position - 1]
+      if (!input.getMenu || !option || !displayed) return { ...result, kind: 'question', message: 'Please choose a current dish.' }
+      const menu = await input.getMenu({ restaurant_id: option.restaurant_id, constraints })
+      const current = menu.dishes.find(dish => dish.dish_id === option.dish_id)
+      const ask = (message: string): IntentTurnResult => ({ ...result, kind: 'question', message })
+      if (!current || menu.restaurant.restaurant_id !== option.restaurant_id || !sameName(current.name, displayed.name)
+        || current.unit_price_inr !== option.unit_price_inr) return ask('That choice changed. Please select the dish again.')
+      if ((intent.restaurant && !sameName(menu.restaurant.name, intent.restaurant))
+        || (intent.quoted_price_inr != null && current.unit_price_inr !== intent.quoted_price_inr)
+        || (!direct && explicitQuery && !mentionsName(current.name, explicitQuery))) {
+        return ask('The named dish, restaurant, price or position does not agree. Which do you want?')
       }
-      if (!activeRequest.selection_expires_at || Date.parse(activeRequest.selection_expires_at) <= (input.now ?? Date.now())) {
-        request.options = []; request.selection_expires_at = null
-        return { ...result, kind: 'question', message: 'Those choices expired. Please name the dish and restaurant again.' }
-      }
-      const option = options[position - 1]
-      if (!option) return { ...result, kind: 'question', message: 'Which dish and restaurant do you want?' }
-      if (input.getMenu) {
-        const menu = await input.getMenu({ restaurant_id: option.restaurant_id, constraints })
-        selected = menu.dishes.find(dish => dish.dish_id === option.dish_id && dish.unit_price_inr === option.unit_price_inr)
-        if (!selected) return { ...result, kind: 'question', message: 'That choice changed. Please select the dish again.' }
-        if ((parsed.restaurant && !sameName(menu.restaurant.name, parsed.restaurant))
-          || (parsed.quoted_price_inr != null && selected.unit_price_inr !== parsed.quoted_price_inr)) {
-          return { ...result, kind: 'question', message: 'The named dish and numbered choice do not agree. Which do you want?' }
-        }
-        request.intent.restaurant = menu.restaurant.name
-        request.intent.quoted_price_inr = option.unit_price_inr
-      }
+      const reason = rejection(menu.restaurant, current, quantity ?? 1)
+      if (reason) return ask(reason)
+      request.intent.query = Array.from(current.name).length <= searchQueryLimit ? current.name : null
+      request.intent.restaurant = menu.restaurant.name
+      request.intent.quoted_price_inr = current.unit_price_inr
+      request.options = [option]
+      request.selection_expires_at = activeRequest.selection_expires_at
+      input.saveRequest?.(request)
+      return { ...result, kind: 'selection', dish: current, quantity: quantity ?? 1 }
     }
     selected ??= previousDishes[position - 1]
     if (!selected || (!input.saveRequest && intent.query !== null)) {
@@ -236,28 +350,20 @@ export async function runIntentTurn(
     diet: constraints.diet, allergen_count: constraints.exclude_allergens?.length ?? 0, budget_inr: constraints.max_total_inr ?? null,
     max_eta: search.max_eta ?? null, min_rating: search.min_rating ?? null, spice: search.spice ?? null })
   input.signal?.throwIfAborted()
-  const { matches } = await tools.call('search_restaurants', search)
+  const { matches, diagnostics } = await tools.call('search_restaurants', search)
   const rawCandidates = matches.reduce((count, match) => count + match.dishes.length, 0)
   const eligible = matches.flatMap((match) => {
-    if (!match.restaurant.is_open) return []
     if (intent.restaurant && !sameName(match.restaurant.name, intent.restaurant)) return []
     const dishes = match.dishes.filter((dish) =>
       (!selected || dish.dish_id === selected.dish_id)
-      && dish.allowed
-      && dish.blocked_reason === null
-      && fitsDiet(dish, diet)
-      && Array.isArray(dish.allergens)
-      && !dish.allergens.some((allergen) => allergens.has(allergen)),
+      && !rejection(match.restaurant, dish, search.quantity ?? 1)
     ).filter(dish =>
       (intent.quoted_price_inr == null || dish.unit_price_inr === intent.quoted_price_inr)
       && (!query || !hasVariantSuffix(query) || sameName(dish.name, query))
       && (selected || !intent.restaurant || !intent.query || (intent.quoted_price_inr != null
         ? sameName(dish.name, intent.query!)
         : dish.name.toLowerCase().includes(intent.query.toLowerCase())))
-      && dish.unit_price_inr * (search.quantity ?? 1) <= (constraints.max_total_inr ?? Infinity)
-      && dish.eta_minutes <= (constraints.max_eta_minutes ?? Infinity)
-      && (intent.spice === null || dish.spice_level >= intent.spice)
-      && (intent.min_rating === null || match.restaurant.rating >= intent.min_rating))
+    )
     const [first] = dishes
     return first ? [{ ...match, eta_minutes: first.eta_minutes, dishes }] : []
   })
@@ -284,7 +390,12 @@ export async function runIntentTurn(
   displayOptions(request, eligible, input.now ?? Date.now())
   const [firstDish, secondDish] = eligible.flatMap((match) => match.dishes)
   if (!firstDish) {
-    return { ...result, kind: 'question', message: 'No dish meets your request and current limits. What other dish do you want?' }
+    // The aggregate covers the backend search. It cannot explain a narrower local selection.
+    const narrowerSelection = selected || intent.restaurant || intent.quoted_price_inr != null
+      || (query !== null && search.query !== query)
+    const message = matches.length === 0 && !narrowerSelection
+      ? explainEmptySearch(diagnostics) : neutralEmptySearch
+    return { ...result, kind: 'question', message }
   }
   if (action === 'search') return { ...result, kind: 'suggestions', matches: eligible }
   if (secondDish) return { ...result, kind: 'question', message: 'Which dish do you want?', matches: eligible }
