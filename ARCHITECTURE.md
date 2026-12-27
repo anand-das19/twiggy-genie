@@ -112,6 +112,12 @@ The backend computes availability from the restaurant status and its daily hours
 
 ## External MCP flow
 
+The local enhancement build adds two browser-facing routes. `GET /api/orders/:order_id/events` authenticates with the existing session cookie or permitted bearer scope and checks account ownership with the existing order-read operation. The SSE stream sends a snapshot and changed statuses. The client deduplicates by status and timestamp, checks auth on failure, and backs off before reconnecting. A reconnect can skip intermediate states. Terminal states, logout, and unmount close subscriptions.
+
+`GET /api/recommendations/meal-time` uses the existing authentication and saved profile. It ranks eligible catalogue matches by deterministic meal keywords at the current Asia/Kolkata time. The panel reloads on mount and on a saved profile change. It does not refresh on the clock alone. Selecting a result fills the editable draft. Cart validation and confirmation still run through the existing ordering flow.
+
+Voice controls use browser speech recognition and synthesis for editable drafts and public reply text. Voice playback requires a user action. Browser, microphone permissions, language availability, and speech service connectivity affect support. Typed input remains available.
+
 An authenticated client connects to the public `/mcp` endpoint with Streamable HTTP and a bearer token. The server checks the token and origin before tool dispatch. The client lists tools and calls them using contract schemas. A standard order uses search, menu, cart edit, cart view, preview, placement, and tracking. Cancellation is available while the simulator permits it.
 
 The external client must show the preview and obtain user approval before it calls `place_order`. The MCP server can verify a current confirmation ID and high-value acknowledgment field. It cannot verify what the external client displayed. This is a client trust boundary, not a model prompt rule.

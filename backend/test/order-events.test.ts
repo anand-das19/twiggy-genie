@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { randomUUID } from "node:crypto";
 import express, { type ErrorRequestHandler } from "express";
 import type { PoolClient } from "pg";
 import { afterEach, expect, it, vi } from "vitest";
@@ -74,8 +75,11 @@ async function fixture() {
   const auth = createAuth(dependencies);
   const commerce = createCommerce({ connect, clock });
   const app = express();
-  app.use(createHttpRouter(dependencies, { publicOrigin: origin, logError() {} },
-    { auth, commerce, isReady: async () => true }));
+  // Register the short-interval fixture before the real router's five-second stream.
+  app.use((_request, response, next) => {
+    response.set("X-Request-Id", randomUUID());
+    next();
+  });
   app.get("/api/orders/:order_id/events", createOrderEventsHandler({
     authenticate(request, response) {
       const requestId = String(response.get("X-Request-Id"));
@@ -90,6 +94,8 @@ async function fixture() {
     pollIntervalMs: pollMs,
     heartbeatIntervalMs: 30,
   }));
+  app.use(createHttpRouter(dependencies, { publicOrigin: origin, logError() {} },
+    { auth, commerce, isReady: async () => true }));
   const handleError: ErrorRequestHandler = (error, _request, response, _next) => {
     const apiError = error instanceof ApiError ? error : new ApiError("INTERNAL");
     response.status(apiError.status).json({

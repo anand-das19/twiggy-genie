@@ -22,6 +22,8 @@ The model interprets the request. It does not decide whether a dish is safe or p
 
 ## Features
 
+The local enhancement build adds browser dictation into the editable Genie draft, read-aloud controls for public replies, live order updates in chat, and meal-time suggestions based on the saved profile. The published app link still refers to the earlier verified release.
+
 - Sign up, sign in, and save a city, address, diet, allergens, and budget.
 - Search restaurants and dishes by city and supported filters.
 - Edit a single-restaurant cart and review its total and estimated arrival time.
@@ -161,7 +163,7 @@ The entrant directed and reviewed work from AI coding assistants across the five
 | M6: Reproducible evaluation of at least 25 intents and honest results | Both full live runs covered 25 cases and passed 19 (76%). Each run has its own report. |
 | G1: Streaming replies and readable tool trace | Chat returns one complete response per turn. The API includes a tool trace. The UI does not display it. |
 | G2: Preference memory from order history | Not verified. |
-| G3: Live order tracking pushed into chat | Not verified. |
+| G3: Live order tracking pushed into chat | Implemented on the local enhancement branch. See the demo guide for acceptance steps. |
 | Engineering: Deployment, README, architecture, tests | Public Free deployment and local documents are recorded. Final live rehearsal remains open. |
 | Bonus: Any working bonus feature | No bonus claim is made. |
 
