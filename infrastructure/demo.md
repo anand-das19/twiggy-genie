@@ -5,15 +5,14 @@
 ### Local enhancement acceptance
 
 1. Open the local integrated app and create a disposable account. Set your city and save a profile with a diet, allergen exclusion and budget.
-2. Open Genie on desktop and at a mobile width. Select a meal suggestion. Check that it only fills the editable draft. Dictate text and check that it appends to the draft. Edit the draft and send it explicitly.
-3. Use Read reply aloud and then stop it. Leave Genie during playback or recording and check cleanup. If your browser lacks recognition support, check that typing still works.
-4. Preview the cart. Confirm that recommendations cannot interrupt the approval. Explicitly confirm the order. Keep a draft in the input while the first live order update appears. Check that the draft remains intact.
-5. Sign out while order tracking is active. Sign in as a different account and confirm the previous account's notifications are absent.
-6. Save a different profile. Return to Genie and check that suggestions reflect the new profile. Suggestions do not refresh at a meal boundary until the panel reloads.
+2. Open Genie on desktop and at a mobile width. Select a meal suggestion. Check that it fills the editable draft. Edit the draft and select **Send** when ready.
+3. Preview the cart. Check that recommendation selection is disabled during approval. Explicitly confirm the order. Keep a draft in the input while the first live order update appears. Check that the draft remains intact.
+4. Sign out while order tracking is active. Sign in as a different account and confirm the previous account's notifications are absent.
+5. Save a different profile. Return to Genie and check that suggestions reflect the new profile. Suggestions refresh at a meal boundary when the panel reloads.
 
-The local acceptance instance uses deterministic AI. Automated voice checks simulate browser speech APIs. Real microphone and speaker behaviour are manual acceptance items. Historical live evaluation scores remain separate.
+The local acceptance instance uses deterministic AI. Experimental voice input and playback are excluded. Historical live evaluation scores remain separate.
 
-The integration checks passed 87 frontend, 88 backend, 244 AI-engine and 95 MCP tests. One opt-in live AI test was skipped. Nine browser scenarios passed against isolated PostgreSQL. They include the existing checkout checks, the combined scenarios at 360 px and 1280 px, and a saved-profile refresh with cart and chat preservation. Run the catalogue-dependent browser scenarios during open restaurant hours. The integrated build and TypeScript checks passed.
+At the earlier integration checkpoint, 87 frontend, 88 backend, 244 AI-engine and 95 MCP tests passed. One optional live AI test was skipped. Nine browser scenarios passed against isolated PostgreSQL, including the combined scenarios at 360 px and 1280 px and the saved-profile refresh. Those results describe the earlier checkpoint. Run catalogue-dependent browser scenarios during restaurant opening hours.
 
 This guide uses existing verified results and seeded catalogue facts. It is not a new live rehearsal. Run each live step with the entrant before the presentation. Do not claim a step passed unless you observe it in that rehearsal.
 
@@ -124,6 +123,6 @@ The original run reported 6 constraint violations, mean 1.84 tool calls, median 
 1. After the approved deployment, open the public app in a clean browser. Check readiness, sign-up, login, profile, catalogue, and cart. Use the Delhi rehearsal above if its returned items meet the stated limits.
 2. Show the preview before confirmation. Check the receipt and order history after approval. Use a disposable account for the allergen refusal and independent MCP checks.
 3. Confirm the public repository is accessible and was created after the brief unlock. Include the repository, application, and MCP URLs in the submission. Check the portal fields and attach only the evidence it requests.
-4. Include the README evaluation results and architecture document. Keep the 19/25, 1/4, and 3/4 runs separate. Explain the partial correction limitation and the optional features that are not implemented.
+4. Include the README evaluation results and architecture document. Keep both 19/25 full runs and the 1/4 and 3/4 focused runs separate. Explain the partial correction limitation, show live order tracking and recommendations, and identify experimental voice as excluded.
 5. Prepare the technical walkthrough. Explain confirmation IDs, the decision to ask versus act, and one measured evaluation failure. Record rehearsal results without tokens or private account data.
 6. Confirm the portal submission and judging access with the entrant. After judging, disable evaluation issuance according to the deployment runbook.

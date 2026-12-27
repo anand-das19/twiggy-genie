@@ -26,14 +26,15 @@ The approved public repository is https://github.com/anand-das19/twiggy-genie on
 
 ## Release candidate publication and recovery
 
-Keep automatic deployment off. Review the approved backend, AI engine, MCP, test, and documentation paths. Keep private planning records, diagnostic scripts, environment files, and the dataset archive outside the release.
+Keep automatic deployment off. Review the approved integration diff and include the approved AI-engine correction after it passes its integration check. Keep private planning records, diagnostic scripts, credentials, and the dataset archive outside the release.
 
-1. Commit the reviewed paths and push to main. Verify the remote main SHA and record it.
-2. Use the existing Neon database. Migration 003 is already present and this release does not change the schema or seed.
+1. After release approval, advance main to the verified candidate with a fast-forward. Push main and verify the remote SHA.
+2. Use the existing Neon database with migration 003 and the existing seed. This candidate needs no migration or seed run.
 3. Deploy the exact published SHA to the existing Render Free service. Keep organizer access enabled for the approved judging window. Verify health, readiness, token issuance, MCP access, and a disposable confirmation flow. Record the deployed SHA.
-4. If deployment fails or a critical regression occurs, redeploy the previous SHA. Keep migration 003 in place. Verify readiness, organizer access, and MCP discovery after recovery.
+4. Check authenticated recommendations and order events after placing a disposable simulated order. Verify that a second account cannot stream that order. Check that logout stops notifications.
+5. If deployment fails or a critical regression occurs, use the Render rollback control for the protected deployment or manually deploy the protected commit. Keep migration 003 in place. Verify readiness, organizer access, and MCP discovery after recovery. If GitHub also needs a corrective release, use a reviewed revert commit on main to preserve history.
 
-The verified rollback point for the conversation reliability release is `359d87a507ef04c87411f61527d783be6ae76024`.
+The rollback checkpoint for this candidate is `v1.0-hackathon-ready` at commit `0bbf7dc9a9ab86f38fdfa7d0109d7198d5f04ade`. The protected Render deployment is `dep-dcodq8tckfvc738d7keg`.
 
 ## Neon migration
 

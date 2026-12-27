@@ -22,7 +22,7 @@ The model interprets the request. It does not decide whether a dish is safe or p
 
 ## Features
 
-The local enhancement build adds browser dictation into the editable Genie draft, read-aloud controls for public replies, live order updates in chat, and meal-time suggestions based on the saved profile. The published app link still refers to the earlier verified release.
+The enhancement candidate adds live order updates in Genie chat and time-of-day meal suggestions based on the saved profile. The application link above points to the protected production release until the candidate is approved and deployed. Browser voice input and playback were implemented experimentally and excluded from the submission candidate.
 
 - Sign up, sign in, and save a city, address, diet, allergens, and budget.
 - Search restaurants and dishes by city and supported filters.
@@ -31,6 +31,8 @@ The local enhancement build adds browser dictation into the editable Genie draft
 - Use Genie chat with a separate confirmation action before order placement.
 - Connect an independent MCP client to eight typed tools over Streamable HTTP.
 - Enforce account isolation, diet, allergen, budget, restaurant-open, quantity, and confirmation checks in code.
+- See simulated order status updates in chat after placing an order.
+- Select an eligible meal recommendation to fill the editable Genie draft. Send it yourself when ready.
 
 The order lifecycle is simulated. It is not a real food delivery service.
 
@@ -41,6 +43,8 @@ Node.js 24, TypeScript, Express, React, Vite, PostgreSQL, Neon, Render, Groq, an
 ## Live access
 
 Open the [web application](https://twiggy-genie-ldmy.onrender.com). Render Free can sleep after 15 minutes of inactivity. Allow up to two minutes for a cold start and retry `/readyz` if needed. Free hosting has monthly usage limits and does not guarantee continuous availability. See [Render Free limits](https://render.com/docs/free).
+
+Select **Sign up** and create your own account. Open **Profile**, select a demo city, and save your dietary preferences, allergens, and budget. The organizer token route below also creates a fresh isolated account for MCP testing.
 
 Connect an MCP client to `https://twiggy-genie-ldmy.onrender.com/mcp` with Streamable HTTP and a per-user bearer token. Sign in to the web app and use its MCP connection flow to request a token. Keep the token private. Do not put it in a repository, issue, recording, or chat transcript.
 
@@ -70,7 +74,7 @@ Do not commit or redistribute the dataset. Follow [datasets/README.md](datasets/
 
 ### Install and configure
 
-From `submission/`:
+From the repository root:
 
 ```powershell
 Copy-Item .env.example .env
@@ -78,9 +82,10 @@ npm ci
 docker compose -f infrastructure/compose.yml up -d
 npm run db:migrate
 npm run db:seed
+npm run build
 ```
 
-The example file points to local PostgreSQL and fixture AI mode. Set `DATA_ARCHIVE` to the ZIP path. For a local live-model run, set `AI_MODE=live` and enter a Groq key in the ignored `.env` file. Do not paste a real key into a command line or source file. Leave evaluation disabled unless an approved local evaluation is in progress.
+Copy [`.env.example`](.env.example) to configure local PostgreSQL and fixture AI mode. Set `DATA_ARCHIVE` to the authorized ZIP path before seeding. For a local live-model run, set `AI_MODE=live` and enter a Groq key in the ignored `.env` file. Leave evaluation disabled during normal local operation.
 
 Start the assembled API:
 
@@ -88,7 +93,7 @@ Start the assembled API:
 npm run dev
 ```
 
-Open `http://127.0.0.1:8080`. In development, Vite uses `http://127.0.0.1:5173` and proxies `/api` to the API. Start the frontend separately when needed:
+Open [the local app](http://127.0.0.1:8080). For frontend hot reload, set `PUBLIC_ORIGIN=http://127.0.0.1:5173` in `.env` and restart the API. Start Vite separately and open [its local URL](http://127.0.0.1:5173). Vite proxies `/api` to the local API. The assembled URL serves the independent MCP endpoint.
 
 ```powershell
 npm run dev --workspace @twiggy-genie/frontend
@@ -144,12 +149,24 @@ The [final integrated report](infrastructure/reports/final-candidate-20261227.md
 - Case 5 asks for an unavailable Pune dish and conflicts with its saved INR 400 budget and high-value expectation.
 - Case 15 asks for a Delhi dish that is absent from the authorized catalogue.
 - Render and provider quotas can delay or limit a live demo. No plan guarantees uptime.
+- Neon Free publishes 100 compute-unit hours per project per month, 1 GB storage per project, and 5 GB public egress per project. Check the account dashboard for current usage. [Neon plan limits](https://neon.com/pricing)
+- Groq listed limits for the configured GPT-OSS 20B model are 10 requests per minute, 100 per day, 8,000 tokens per minute, and 200,000 per day. Account limits can vary. Application controls add a lower request cap and a reserve for evaluation. [Groq rate limits](https://console.groq.com/docs/rate-limits)
 - Public token issuance creates account and profile records that persist after token expiry. Evaluation accounts can use Genie and consume the shared Groq quota.
 - The external client is responsible for showing an order preview and obtaining user approval before it calls the MCP placement tool.
 
 ## AI-assisted development
 
-The entrant directed and reviewed work from AI coding assistants across the five component workstreams. Component owners reviewed shared interfaces and tests. The entrant reviewed integration, measured results, and release changes. AI tools supported implementation and documentation; the entrant remains responsible for the submitted system and its claims.
+The entrant directed the work and reviewed interfaces, tests, release changes, and measured results. The log below summarizes the recorded assistance.
+
+| Workstream | AI assistance |
+|---|---|
+| D1 Frontend | Helped implement the account, profile, catalogue, cart, and Genie screens. Helped write frontend tests and prepare browser checks. |
+| D2 Backend | Helped implement PostgreSQL persistence, authentication, commerce operations, opening-hours enforcement, and transaction and migration tests. |
+| D3 AI engine | Helped design structured intent extraction and implement deterministic selection, restrictions, previews, and confirmation. Helped diagnose model responses and write focused regression tests. |
+| D4 MCP | Helped implement the eight tools, authentication, and the shared backend adapter. Helped prepare independent client checks. |
+| D5 Infrastructure | Codex and Antigravity assisted with local assembly, contract checks, the evaluation harness, deployment, release documentation, and enhancement integration. Codex helped verify tracking and recommendations and remove experimental voice from the candidate. |
+
+Groq GPT-OSS 20B processes intent at runtime. Commerce rules enforce eligibility and order safety in code. Live evaluation reports record the model runs separately from deterministic tests and manual checks.
 
 ## Submission checklist
 
@@ -163,8 +180,8 @@ The entrant directed and reviewed work from AI coding assistants across the five
 | M6: Reproducible evaluation of at least 25 intents and honest results | Both full live runs covered 25 cases and passed 19 (76%). Each run has its own report. |
 | G1: Streaming replies and readable tool trace | Chat returns one complete response per turn. The API includes a tool trace. The UI does not display it. |
 | G2: Preference memory from order history | Not verified. |
-| G3: Live order tracking pushed into chat | Implemented on the local enhancement branch. See the demo guide for acceptance steps. |
+| G3: Live order tracking pushed into chat | Included in the enhancement candidate. See the demo guide for local verification. |
 | Engineering: Deployment, README, architecture, tests | Public Free deployment and local documents are recorded. Final live rehearsal remains open. |
-| Bonus: Any working bonus feature | No bonus claim is made. |
+| Bonus | Time-of-day recommendations are included in the enhancement candidate. Experimental voice is excluded. |
 
-The official three-page brief does not state a portal deadline. The internal deployment plan says to keep the live link available through 31 January 2027. Confirm the portal deadline and hosting period in the organizer portal. Complete the 15–20 minute rehearsal before submission.
+GitHub reports that the public repository was created on 23 December 2026 at 11:00:27 UTC, after the Round 2 brief unlock. The internal deployment plan targets availability through 31 January 2027. Check the portal for its deadline and hosting requirements. Complete the browser rehearsal before submission.

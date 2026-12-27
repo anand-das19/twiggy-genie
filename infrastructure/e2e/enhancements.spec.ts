@@ -34,17 +34,6 @@ for (const width of [360, 1280]) {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height: 850 });
     await page.addInitScript(() => {
-      class Recognition {
-        onstart?: () => void;
-        onresult?: (event: unknown) => void;
-        onend?: () => void;
-        start() { this.onstart?.(); }
-        stop() {
-          this.onresult?.({ results: [Object.assign([{ transcript: "please" }], { isFinal: true })] });
-          this.onend?.();
-        }
-        abort() {}
-      }
       const streams = new Set<EventSource>();
       const native = window.EventSource;
       class ObservedStream extends native {
@@ -54,7 +43,7 @@ for (const width of [360, 1280]) {
         }
         close() { streams.delete(this); super.close(); }
       }
-      Object.assign(window, { SpeechRecognition: Recognition, EventSource: ObservedStream, auditStreams: streams });
+      Object.assign(window, { EventSource: ObservedStream, auditStreams: streams });
     });
     const signup = (request: typeof page.request) =>
       request.post("/api/auth/signup", { data: { email: `enhancement-${randomUUID()}@example.invalid`, password: randomUUID() } });
@@ -84,15 +73,11 @@ for (const width of [360, 1280]) {
       const draft = await input.inputValue();
       expect(draft).toMatch(/^Add one /);
       await expect(page.locator('[role="log"]')).toBeEmpty();
-      await page.getByRole("button", { name: "Start microphone" }).click();
-      await page.getByRole("button", { name: "Stop microphone" }).click();
-      await expect(input).toHaveValue(draft + " please");
-      await expect(page.locator('[role="log"]')).toBeEmpty();
-      await input.fill(draft);
+      await expect(page.getByRole("button", { name: /microphone|read reply aloud/i })).toHaveCount(0);
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await expect(page.getByRole("heading", { name: "Order preview" })).toBeVisible();
       await expect(choice).toBeDisabled();
-      await expect(page.getByRole("button", { name: "Read reply aloud" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Read reply aloud" })).toHaveCount(0);
       await input.fill("Make the quantity 20.");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await expect(page.getByText(/quantity would exceed your budget/i)).toBeVisible();

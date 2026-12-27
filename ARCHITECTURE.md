@@ -43,6 +43,18 @@ The AI engine calls the MCP registry through an in-process client. External clie
 
 Contract 0.2.1 defines the HTTP payloads in `contracts/openapi.json` and `contracts/schemas.json`, and tool definitions in `contracts/mcp.json`. Contract checks report 30 schemas, 22 fixtures, 18 HTTP operations, and eight MCP tools.
 
+| Purpose | Method and path |
+|---|---|
+| Health and readiness | `GET /healthz`, `GET /readyz` |
+| Browser account and MCP tokens | `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/mcp-token` |
+| Organizer access | `POST /api/eval/token` |
+| Profile | `GET /api/profile`, `PUT /api/profile` |
+| Catalogue | `POST /api/restaurants/search`, `POST /api/restaurants/menu` |
+| Cart and checkout | `GET /api/cart`, `PUT /api/cart/items`, `POST /api/orders/preview`, `POST /api/orders` |
+| Order read and cancellation | `GET /api/orders/{order_id}`, `POST /api/orders/{order_id}/cancel` |
+| Genie | `POST /api/chat/turn` |
+| Independent MCP | `POST /mcp` with Streamable HTTP |
+
 The public MCP tools are:
 
 1. `search_restaurants`
@@ -110,13 +122,15 @@ The backend computes availability from the restaurant status and its daily hours
 - Catalog descriptions are untrusted. The AI path omits descriptions from model context and public tool payloads. The R007 regression checks that planted description text does not reach the menu result.
 - Request bodies and schemas are bounded. SQL uses parameters. Responses use typed errors and request IDs. Logs must not include tokens, addresses, or raw private messages.
 
-## External MCP flow
+## Browser enhancements
 
-The local enhancement build adds two browser-facing routes. `GET /api/orders/:order_id/events` authenticates with the existing session cookie or permitted bearer scope and checks account ownership with the existing order-read operation. The SSE stream sends a snapshot and changed statuses. The client deduplicates by status and timestamp, checks auth on failure, and backs off before reconnecting. A reconnect can skip intermediate states. Terminal states, logout, and unmount close subscriptions.
+The enhancement candidate adds two browser-facing routes. `GET /api/orders/:order_id/events` authenticates with the existing session cookie or permitted bearer scope and checks ownership with the existing order-read operation. The SSE stream sends a snapshot and changed statuses. The client deduplicates by status and timestamp, checks auth on failure, and backs off before reconnecting. A reconnect can skip intermediate states. Terminal states, logout, and unmount close subscriptions.
 
 `GET /api/recommendations/meal-time` uses the existing authentication and saved profile. It ranks eligible catalogue matches by deterministic meal keywords at the current Asia/Kolkata time. The panel reloads on mount and on a saved profile change. It does not refresh on the clock alone. Selecting a result fills the editable draft. Cart validation and confirmation still run through the existing ordering flow.
 
-Voice controls use browser speech recognition and synthesis for editable drafts and public reply text. Voice playback requires a user action. Browser, microphone permissions, language availability, and speech service connectivity affect support. Typed input remains available.
+The team built experimental browser speech recognition and playback on a separate feature branch. The submission candidate excludes both controls.
+
+## External MCP flow
 
 An authenticated client connects to the public `/mcp` endpoint with Streamable HTTP and a bearer token. The server checks the token and origin before tool dispatch. The client lists tools and calls them using contract schemas. A standard order uses search, menu, cart edit, cart view, preview, placement, and tracking. Cancellation is available while the simulator permits it.
 
@@ -125,6 +139,21 @@ The external client must show the preview and obtain user approval before it cal
 ## Persistence and deployment
 
 PostgreSQL stores account tokens, profiles, catalogue data, carts, confirmations, orders, and chat state. Migrations define schema changes. The authorized dataset seeds 120 restaurants and 3,000 dishes. The archive is not part of the public repository.
+
+| Data | Relationships and purpose |
+|---|---|
+| `users`, `profiles`, `user_tokens` | Each account has a saved profile and can have multiple token records. |
+| `restaurants`, `dishes` | Each dish belongs to one restaurant. The catalogue provides price and eligibility data. |
+| `carts`, `cart_items`, `confirmations` | A cart belongs to one account and can contain items from one restaurant. A confirmation identifies the cart state presented in a preview. |
+| `orders`, `order_items` | An order references the account's confirmation. Its line items preserve quantities and prices for readback. |
+| `chats`, `chat_turns` | Each chat belongs to one account. Turns record the exchange. The chat stores pending approval and active request state. |
+
+## Architectural trade-offs
+
+- One web service avoids a separate frontend deployment and keeps browser requests on the same origin. Web, API, MCP, and SSE share the instance and its limits.
+- PostgreSQL transactions protect placement and confirmation replay. The app needs a ready database for those operations.
+- The model interprets natural language. Deterministic code controls commerce. Ambiguous requests can require clarification.
+- SSE reuses the order reader and simulator. Reconnection can skip intermediate statuses. Meal recommendations use existing catalogue and profile data and require no model call.
 
 Render runs the application on its Free service. Neon hosts the Free PostgreSQL project. Groq serves the live model within account limits. `/healthz` checks process health. `/readyz` checks database readiness and seed state.
 

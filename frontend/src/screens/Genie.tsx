@@ -6,9 +6,6 @@ import type { Payloads } from '../api/payloads'
 import { formatPrice, formatTimestamp } from './format'
 import { MealTimePanel } from './MealTimePanel'
 import { OrderNotifications } from './OrderNotifications'
-import { appendVoiceTranscript } from '../voice/appendVoiceTranscript'
-import { VoiceInput, type VoiceInputError } from '../voice/VoiceInput'
-import { VoicePlayback } from '../voice/VoicePlayback'
 import ui from '../App.module.css'
 import styles from './Genie.module.css'
 
@@ -64,17 +61,13 @@ function CartDetails({ cart }: { cart: Payloads['Cart'] }) {
 }
 
 const messageMaxLength = 600
-const handleVoiceError = (_code: VoiceInputError) => {
-  // VoiceInput displays the error.
-}
 
-function TurnResult({ result, voiceActive }: { result: ChatResult; voiceActive: boolean }) {
+function TurnResult({ result }: { result: ChatResult }) {
   const { cart, preview, order, matches } = result
   return (
     <article className={styles.reply}>
       <h2>{resultTitle[result.kind]}</h2>
       <p>{result.message}</p>
-      {voiceActive && <VoicePlayback text={result.message} />}
       {matches.length > 0 && (
         <ul className={styles.matches} aria-label="Restaurant results">
           {matches.map(({ restaurant, eta_minutes, dishes }) => (
@@ -327,7 +320,7 @@ export function Genie({ api, active, mealTimeProfileKey, orderEventsSessionKey, 
         {turns.map(({ request, result }) => (
           <div className={styles.exchange} key={request.turn_id}>
             <TurnRequest turn={request} />
-            <TurnResult result={result} voiceActive={active} />
+            <TurnResult result={result} />
           </div>
         ))}
         {pending && <TurnRequest turn={pending} />}
@@ -362,12 +355,6 @@ export function Genie({ api, active, mealTimeProfileKey, orderEventsSessionKey, 
             autoComplete="off" disabled={pending !== null}
             onChange={(event) => setDraft(event.target.value)} />
         </label>
-        {active && pending === null && (
-          <VoiceInput
-            onTranscript={(text) => setDraft((current) => appendVoiceTranscript(current, text, messageMaxLength))}
-            onError={handleVoiceError}
-          />
-        )}
         <button type="submit" className={ui.primary} disabled={pending !== null || !draft.trim()}>Send</button>
       </form>
     </section>
