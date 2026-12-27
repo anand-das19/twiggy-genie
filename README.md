@@ -150,6 +150,3 @@ The [later full evaluation report](infrastructure/reports/final-candidate-202612
 - Delivery estimates and order progression are simulations, not live restaurant or courier data.
 - Free-tier hosting can sleep or reach resource limits. See [deployment and operation](infrastructure/deploy.md).
 
-## AI use
-
-AI assistants, including Codex and Antigravity, helped design, implement, debug, test, and document the application. At runtime, Groq-hosted GPT-OSS 20B interprets natural-language requests. Application code validates and executes commerce operations.
