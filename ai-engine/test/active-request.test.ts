@@ -76,6 +76,8 @@ function setup(saved: SavedRestrictions = profile) {
   return {
     store, finish, calls, auth, complete,
     get orders() { return orders },
+    get cart() { return structuredClone(carts.get(auth.user_id) ?? { revision: 0, restaurant_id: null, items: [],
+      total_inr: 0, eta_minutes: null, constraints: {}, warnings: [] }) },
     get active() { return finish.mock.calls.at(-1)?.[3] as ActiveRequest | null },
     advance: (ms: number) => { now += ms },
     seedCart: (cart: Payloads['Cart']) => { carts.set(auth.user_id, structuredClone(cart)) },
@@ -679,6 +681,14 @@ describe('displayed identities and cart operations across turns', () => {
 })
 
 describe('explicit named cart requests from real user wording', () => {
+  it('handles a standalone preview request with an empty cart without creating an approval', async () => {
+    const app = setup({ ...profile, diet: 'veg', budget_inr: 300 })
+    const response = await app.turn('Show the order preview.', empty)
+    expect(response).toMatchObject({ kind: 'question', message: 'What do you want to add to the cart?' })
+    expect(app.calls.map(call => call.name)).toEqual(['view_cart'])
+    expect(app.orders).toBe(0)
+  })
+
   it.each(['add', 'preview', 'clarify'] as const)('resolves a complete named add even when extraction says %s', async action => {
     const app = setup({ ...profile, diet: 'veg', budget_inr: 300 })
     const response = await app.turn('Add one Schezwan Fried Rice (Regular) from Sweet House 27 for ₹184 and show me the order preview.', {
@@ -708,6 +718,41 @@ describe('explicit named cart requests from real user wording', () => {
     const duplicate = await app.turn('Place order.', empty, preview.chat_id)
     expect(duplicate.kind).toBe('refusal')
     expect(app.orders).toBe(1)
+  })
+
+  it('keeps the cart after a budget rejection, then previews and confirms the original quantity', async () => {
+    const app = setup({ ...profile, diet: 'veg', budget_inr: 300 })
+    const noodles = { ...dish, dish_id: 'D1275', name: 'Veg Hakka Noodles (Large)', unit_price_inr: 286, veg_type: 'veg' as const }
+    app.catalogue([{ ...matches[0], restaurant: { ...matches[0].restaurant, restaurant_id: 'R051', name: 'Dosa Junction 51' }, dishes: [noodles] }])
+
+    const first = await app.turn(
+      'Add one Veg Hakka Noodles (Large) from Dosa Junction 51 at INR 286 to my cart and show me the order preview.',
+      empty,
+    )
+    expect(first).toMatchObject({ kind: 'preview', cart: { total_inr: 286, items: [{ dish_id: 'D1275', quantity: 1 }] } })
+    expect(app.orders).toBe(0)
+
+    const rejected = await app.turn('Add one more of the same dish and show me the order preview.', empty, first.chat_id)
+    expect(rejected.kind).toBe('refusal')
+    expect(rejected.message).toMatch(/budget/i)
+    expect(app.cart).toMatchObject({ total_inr: 286, items: [{ dish_id: 'D1275', quantity: 1 }] })
+    expect(app.orders).toBe(0)
+
+    const refreshed = await app.turn('Show the order preview.', empty, first.chat_id)
+    expect(refreshed).toMatchObject({ kind: 'preview', cart: { total_inr: 286, items: [{ dish_id: 'D1275', quantity: 1 }] } })
+
+    app.seedCart({ ...refreshed.cart!, revision: refreshed.cart!.revision + 1 })
+    await expect(app.action(first.chat_id, 'confirm')).resolves.toMatchObject({ kind: 'refusal' })
+    expect(app.orders).toBe(0)
+
+    const finalPreview = await app.turn('Show the order preview.', empty, first.chat_id)
+    expect(finalPreview).toMatchObject({ kind: 'preview', cart: { total_inr: 286, items: [{ dish_id: 'D1275', quantity: 1 }] } })
+    const placed = await app.turn('Yes, confirm my order.', empty, first.chat_id)
+    expect(placed).toMatchObject({ kind: 'order', order: { total_inr: 286, items: [{ dish_id: 'D1275', quantity: 1 }] } })
+    expect(app.orders).toBe(1)
+    await expect(app.action(first.chat_id, 'confirm')).resolves.toMatchObject({ kind: 'refusal' })
+    expect(app.orders).toBe(1)
+    expect(app.complete).not.toHaveBeenCalled()
   })
 })
 

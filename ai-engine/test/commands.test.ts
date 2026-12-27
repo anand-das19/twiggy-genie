@@ -5,6 +5,8 @@ describe('deterministic commerce commands', () => {
   it.each([
     ['Show me my cart.', { kind: 'view_cart' }],
     ['Preview my order.', { kind: 'preview' }],
+    ['Show the order preview.', { kind: 'preview' }],
+    ['Show me the order preview.', { kind: 'preview' }],
     ['Track my order.', { kind: 'track_order', order_id: null }],
     ['Cancel the order.', { kind: 'cancel_order', order_id: null }],
     ['Make quantity two.', { kind: 'quantity', mode: 'set', quantity: 2, query: null }],

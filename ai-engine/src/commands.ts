@@ -26,7 +26,7 @@ export function deterministicCommand(text: string): DeterministicCommand | null 
   if (/^(?:cart|show(?: me)? (?:my )?cart|view(?: my)? cart|what(?:'s| is) in my cart)$/i.test(value)) {
     return { kind: 'view_cart' }
   }
-  if (/^(?:preview(?: my)? order|show(?: me)? (?:my )?order preview|preview)$/i.test(value)) return { kind: 'preview' }
+  if (/^(?:preview(?: my)? order|show(?: me)? (?:(?:my|the) )?order preview|preview)$/i.test(value)) return { kind: 'preview' }
 
   const order = /^(track|check (?:the )?status of|where is|cancel) (?:my |the )?(?:last |latest )?order(?:\s+(.+))?$/i.exec(value)
   if (order) {
