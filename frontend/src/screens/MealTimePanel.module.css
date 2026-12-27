@@ -1,0 +1,13 @@
+.dish {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.dish > :first-child {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+}
+
+.dish > :last-child {
+  justify-items: start;
+}
