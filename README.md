@@ -138,6 +138,7 @@ The [final integrated report](infrastructure/reports/final-candidate-20261227.md
 
 - Cart and preview details appear after a turn. The UI has no separate cart panel that updates live.
 - Genie asks for the full dish, restaurant, and price when a numbered reference is ambiguous across groups. Use one cart change at a time. A quantity change can include a preview.
+- A single conversational turn that changes the budget and cart quantity together can require clarification. Send those changes as separate turns, then request a new preview.
 - Case 5 asks for an unavailable Pune dish and conflicts with its saved INR 400 budget and high-value expectation.
 - Case 15 asks for a Delhi dish that is absent from the authorized catalogue.
 - Render and provider quotas can delay or limit a live demo. No plan guarantees uptime.

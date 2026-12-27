@@ -95,6 +95,8 @@ The chat store keeps a bounded active request in the nullable `chats.active_requ
 
 The engine retains request limits across turns and saves the IDs and prices shown to the user. It resolves references against the displayed choices, then reads the current menu to verify the selected dish and its eligibility. It asks for a dish name, restaurant, and price when a position is ambiguous or conflicts with the user's other references. A model-generated position cannot authorize a selection. An explicit new search replaces the previous food preference and keeps saved profile and cart restrictions.
 
+Budget replacement and quantity modification are reliable as separate turns. A single turn that requests both changes can require clarification. The client should send one state change, inspect the result, and request a new preview.
+
 The backend computes availability from the restaurant status and its daily hours in Asia/Kolkata. Search, menu, cart edits, preview, and placement share this policy. Placement rechecks availability even after a successful preview. An optional MCP metadata field gives aggregate rejection counts. The search result keeps the same typed `matches` payload. The AI engine uses the metadata when the counts support a clear explanation. Diagnostic logging is off by default and omits raw user messages and queries.
 
 ## Deterministic safeguards

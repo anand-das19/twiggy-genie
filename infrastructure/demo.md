@@ -27,6 +27,8 @@ A short correction such as `i said sweet house 27` can ask for a full request. E
 
 The exact selection and confirmation workflows have local and focused live evidence. To select from grouped results, say the displayed dish name, restaurant, and price. Use an eligible item. Check the restaurant's hours in India Standard Time. If the restaurant is closed, demonstrate its availability response or choose an eligible result from an open restaurant. Use the README for the separate evaluation scores.
 
+The manual acceptance also verified quantity changes from one to five portions, budget rejection for six portions above INR 1,000, cart preservation after rejection, a five-portion preview at INR 920, confirmation, tracking, duplicate confirmation rejection, and switching from fried rice to vegetarian noodles. Send budget changes and quantity changes in separate turns. Combined budget-and-quantity requests can require clarification.
+
 ## Scenario 1: Genie order with explicit approval
 
 **Objective:** Show that Genie finds a safe dish, lets the user choose it, shows a preview, and places the order only after approval.

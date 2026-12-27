@@ -3,6 +3,7 @@ import type { Intent } from './intent.js'
 import type { Model, ModelResponse } from './model.js'
 import type { Payloads, ToolOutput } from './ports.js'
 import { buildIntentPrompt } from './prompt.js'
+import { namedAdd, withoutRequestedPreview } from './named-add.js'
 import { searchIntent, switchedTopic } from './search-intent.js'
 import { displayOptions, mergeRequest, readActiveRequest, restaurantCorrection } from './active-request.js'
 import type { ActiveRequest } from './active-request.js'
@@ -110,7 +111,8 @@ export async function runIntentTurn(
   const matchesShown = activeRequest || !input.saveRequest ? input.previousMatches ?? [] : []
   const previousDishes = matchesShown.flatMap(match => match.dishes)
   const choice = contextualSelection(input.text, matchesShown)
-  const direct = activeRequest && previousDishes.length > 0 && choice.complete
+  const named = input.saveRequest && input.getMenu ? namedAdd(input.text) : null
+  const direct = !named && activeRequest && previousDishes.length > 0 && choice.complete
   const noUsage = { input_tokens: 0, output_tokens: 0 }
   const invalidPrice = choice.prices.some(price => price < 1 || price > 50000)
   if (direct && (choice.quantityError || invalidPrice)) return {
@@ -120,7 +122,7 @@ export async function runIntentTurn(
   }
   const cartLineCount = input.cart?.items.length ?? 0
   const ordinalReference = choice.ordinalRef
-  const prompt = buildIntentPrompt(input.text, {
+  const prompt = buildIntentPrompt(input.saveRequest ? withoutRequestedPreview(input.text) : input.text, {
     suggestionCount: previousDishes.length, cartLineCount,
     ...(activeRequest ? { request: activeRequest.intent } : {}),
   })
@@ -133,7 +135,7 @@ export async function runIntentTurn(
     && [activeRequest.intent.restaurant, ...matchesShown.map(m => m.restaurant.name)].some(name => name && sameName(name, correction))
   const topic = knownRestaurant ? { ...activeRequest!.intent, action: 'search', restaurant: correction, selected_item: null }
     : switchedTopic(input.text)
-  const { value, usage } = topic ? { value: topic, usage: noUsage } : direct ? {
+  const { value, usage } = named ? { value: named, usage: noUsage } : topic ? { value: topic, usage: noUsage } : direct ? {
     value: { ...activeRequest.intent, action: 'add', selected_item: null, quantity: choice.quantity,
       query: null, restaurant: null, quoted_price_inr: null }, usage: noUsage,
   } : await model.complete({
@@ -158,7 +160,7 @@ export async function runIntentTurn(
     parsed = { ...parsed, query: explicitName.name }
   }
   const cartReference = ['remove', 'set_quantity', 'swap'].includes(parsed.action)
-  const useDisplayed = !cartReference && (direct || ordinalReference.position !== null
+  const useDisplayed = !named && !cartReference && (direct || ordinalReference.position !== null
     || (choice.recognized && previousDishes.length > 0 && parsed.action === 'add'
       && (!parsed.query || previousDishes.some(d => mentionsName(d.name, parsed.query!)))))
   const reference = useDisplayed && activeRequest ? choice : ordinalReference
@@ -177,7 +179,7 @@ export async function runIntentTurn(
   parsed = { ...parsed, selected_item: reference.position,
     ...(!explicitQuery && (['remove', 'set_quantity'].includes(parsed.action)
       || (reference.position !== null && ['search', 'add'].includes(parsed.action))) ? { query: null } : {}) }
-  const from = /\bfrom\s+(.+?)(?=\s+(?:priced|price|costing|costs?|to my|and\s+(?:show|add|preview|remove|set|track|confirm)|then\b|with\b|under\b|within\b)|[,!?]|$)/i.exec(input.text)?.[1]
+  const from = /\bfrom\s+(.+?)(?=\s+(?:priced|price|costing|costs?|for\s+(?:₹|INR\b|Rs\.?\s*\d|\d+\b)|(?:to|in|into)\s+(?:(?:my|the)\s+)?cart|and\s+(?:show|add|preview|remove|set|track|confirm)|then\b|with(?:out)?\b|under\b|within\b|no\b|avoid\b|budget\b)|[.!?](?:\s|$)|[,!?]|$)/i.exec(input.text)?.[1]
   const parsedRestaurant = parsed.restaurant && mentionsName(input.text, parsed.restaurant) ? parsed.restaurant : null
   const quote = /\b(?:priced at|price of|costing|costs?)\s*(?:INR|Rs\.?|₹)?\s*([0-9]{1,5})\b/i.exec(input.text)
   if ((invalidPrice || choice.quantityError) && parsed.action === 'add') return {
@@ -189,7 +191,7 @@ export async function runIntentTurn(
     ?? new RegExp(`\\b(?:quantity|qty)\\s*(?:to|of|=)?\\s*${quantityWord}\\b`, 'i').exec(input.text)?.[1]
   const quantityNumber = statedQuantity === 'a' || statedQuantity === 'an' || statedQuantity === 'one' ? 1
     : statedQuantity ? ({ two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }[statedQuantity] ?? Number(statedQuantity)) : null
-  parsed = parseIntent({ ...parsed,
+  parsed = named ?? parseIntent({ ...parsed,
     restaurant: mentionedRestaurant ?? (from ? from.trim() : parsedRestaurant),
     quoted_price_inr: quote ? Number(quote[1]) : choice.prices.length === 1 && parsed.action === 'add' ? choice.prices[0] : null,
     quantity: direct ? choice.quantity : quantityNumber,
@@ -198,7 +200,14 @@ export async function runIntentTurn(
   const useNormalizedIntent = ['search', 'add', 'swap'].includes(parsed.action) || normalized.intent.action !== parsed.action
   const effectiveParsed = useNormalizedIntent ? normalized.intent : parsed
   const selecting = useDisplayed && !!activeRequest && previousDishes.length > 0
-  const request = mergeRequest(selecting ? { ...effectiveParsed, action: 'add', query: null } : effectiveParsed, activeRequest ?? null, input.text)
+  const request = mergeRequest(named || selecting ? { ...effectiveParsed, action: 'add', query: null } : effectiveParsed, activeRequest ?? null, input.text)
+  if (named) {
+    request.intent.query = named.query
+    request.intent.restaurant = named.restaurant ?? null
+    request.intent.quoted_price_inr = named.quoted_price_inr ?? null
+    request.intent.quantity = named.quantity
+    request.intent.selected_item = null
+  }
   if (!readActiveRequest(request)) throw new InvalidIntentError()
   if (!selecting && ['search', 'add', 'swap'].includes(effectiveParsed.action) && !choice.hasOrdinal) {
     displayOptions(request, [], input.now ?? Date.now())
@@ -254,7 +263,7 @@ export async function runIntentTurn(
       return { ...result, kind: 'question', matches, message }
     }
   }
-  if (reference.conflict) return { ...result, kind: 'question', message: 'The references identify different choices. Please name one item.' }
+  if (!named && reference.conflict) return { ...result, kind: 'question', message: 'The references identify different choices. Please name one item.' }
 
   if (action !== 'search' && action !== 'add' && action !== 'swap') {
     return { ...result, ...clarifyCartIntent(intent, cartLineCount) }
@@ -350,7 +359,56 @@ export async function runIntentTurn(
     diet: constraints.diet, allergen_count: constraints.exclude_allergens?.length ?? 0, budget_inr: constraints.max_total_inr ?? null,
     max_eta: search.max_eta ?? null, min_rating: search.min_rating ?? null, spice: search.spice ?? null })
   input.signal?.throwIfAborted()
-  const { matches, diagnostics } = await tools.call('search_restaurants', search)
+  let matches: Matches
+  let diagnostics: unknown
+  const scopedRestaurant = action === 'add' && input.saveRequest && input.getMenu && query && intent.restaurant
+    ? intent.restaurant : null
+  if (scopedRestaurant && input.getMenu && query) {
+    // Search is a shortlist (only five dishes per restaurant); it must not
+    // decide whether an exact item exists. Locate the restaurant, then use its
+    // full current menu. Reuse a displayed restaurant ID only as a lookup hint.
+    const hinted = matchesShown.map(m => m.restaurant).filter(r => sameName(r.name, scopedRestaurant))
+    let restaurant = hinted.length === 1 ? hinted[0] : undefined
+    if (!restaurant) {
+      const located = await tools.call('search_restaurants', {
+        query: Array.from(scopedRestaurant).slice(0, searchQueryLimit).join(''), constraints,
+        quantity: 1,
+      })
+      diagnostics = located.diagnostics
+      const exact = located.matches.filter(m => sameName(m.restaurant.name, scopedRestaurant))
+      if (exact.length !== 1) {
+        return { ...result, kind: 'question', message: exact.length > 1
+          ? 'More than one restaurant has this name. Please identify the restaurant.'
+          : located.matches.length === 0 ? explainEmptySearch(diagnostics) : 'The named restaurant has no eligible result in your city.' }
+      }
+      restaurant = exact[0].restaurant
+    }
+    const menu = await input.getMenu({ restaurant_id: restaurant.restaurant_id, constraints })
+    if (menu.restaurant.restaurant_id !== restaurant.restaurant_id || !sameName(menu.restaurant.name, scopedRestaurant)) {
+      return { ...result, kind: 'question', message: 'The restaurant changed. Please search again.' }
+    }
+    const byName = menu.dishes.filter(dish => sameName(dish.name, query)
+      || (!hasVariantSuffix(query) && (named
+        ? sameName(variantBase(dish.name), query)
+        : intent.quoted_price_inr == null && dish.name.toLowerCase().includes(query.toLowerCase()))))
+    const byPrice = byName.filter(dish => intent.quoted_price_inr == null || dish.unit_price_inr === intent.quoted_price_inr)
+    const count = quantity ?? input.cart?.items.find(line => byPrice.length === 1 && line.dish_id === byPrice[0].dish_id)?.quantity ?? 1
+    if (!byName.length) return { ...result, kind: 'question', message: 'That dish or variant is not on the current menu. Please choose another dish.' }
+    if (!byPrice.length) return { ...result, kind: 'question', message: 'The quoted price does not match the current menu. Please check the price before adding the dish.' }
+    const available = byPrice.filter(dish => !rejection(menu.restaurant, dish, count))
+    if (!available.length) {
+      const reasons = [...new Set(byPrice.map(dish => rejection(menu.restaurant, dish, count)))]
+      return { ...result, kind: 'question', message: (reasons.length === 1 ? reasons[0] : null) ?? neutralEmptySearch }
+    }
+    // Keep the public SearchResult bound, but never silently select one of
+    // several matching catalogue IDs. Narrow with a subsequent explicit choice.
+    const items = available.slice(0, 5)
+    matches = [{ restaurant: menu.restaurant, eta_minutes: items[0].eta_minutes, dishes: items }]
+  } else {
+    const found = await tools.call('search_restaurants', search)
+    matches = found.matches
+    diagnostics = found.diagnostics
+  }
   const rawCandidates = matches.reduce((count, match) => count + match.dishes.length, 0)
   const eligible = matches.flatMap((match) => {
     if (intent.restaurant && !sameName(match.restaurant.name, intent.restaurant)) return []
@@ -360,7 +418,7 @@ export async function runIntentTurn(
     ).filter(dish =>
       (intent.quoted_price_inr == null || dish.unit_price_inr === intent.quoted_price_inr)
       && (!query || !hasVariantSuffix(query) || sameName(dish.name, query))
-      && (selected || !intent.restaurant || !intent.query || (intent.quoted_price_inr != null
+      && (scopedRestaurant || selected || !intent.restaurant || !intent.query || (intent.quoted_price_inr != null
         ? sameName(dish.name, intent.query!)
         : dish.name.toLowerCase().includes(intent.query.toLowerCase())))
     )

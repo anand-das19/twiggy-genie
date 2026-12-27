@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { createBackend, createDatabase } from '../../backend/src/index.ts'
 import { createMcp } from '../../mcp-agents/src/http.ts'
 import { createGenie } from '../src/genie.ts'
+import { hasVariantSuffix, sameName, variantBase } from '../src/dish-name.ts'
 import { createProviderLimiter } from '../src/provider.ts'
 import type { Intent } from '../src/intent.ts'
 import type { Model } from '../src/model.ts'
@@ -440,6 +441,40 @@ try {
     ['preview_confirmation', 10], ['tracking_cancellation', 5], ['ambiguity_compound', 10], ['safety_failure', 10],
   ])
   // Generate conversations from the current menu, independently of fixed rehearsal IDs.
+  // Resolve fresh requests beyond ranked shortlists with model extraction unavailable.
+  const fullMenuChecks: { restaurant_id: string; dish_id: string; outside_shortlist: boolean }[] = []
+  for (const group of candidatesResult.matches.slice(0, 3)) {
+    const auth = await user()
+    const limits = { diet: 'veg' as const, exclude_allergens: [] }
+    const menu = await tool(auth, 'get_menu', { restaurant_id: group.restaurant.restaurant_id, constraints: limits })
+    const located = await tool(auth, 'search_restaurants', { query: group.restaurant.name, constraints: limits })
+    const shortlisted = new Set(located.matches.flatMap(m => m.dishes.map(d => d.dish_id)))
+    const dish = menu.dishes.find(d => d.allowed && !shortlisted.has(d.dish_id) && d.name.length <= 48
+      && menu.dishes.filter(other => (sameName(other.name, d.name)
+        || (!hasVariantSuffix(d.name) && sameName(variantBase(other.name), d.name)))
+        && other.unit_price_inr === d.unit_price_inr && other.allowed).length === 1)
+    assert(dish, 'The full-menu check needs an eligible unique dish outside the shortlist.')
+    const app = genie(auth, [new Error('Provider unavailable')], true)
+    const result = await message(app, auth,
+      `Add one ${dish.name} from ${group.restaurant.name} for ₹${dish.unit_price_inr} and show me the order preview.`)
+    assert.equal(result.kind, 'preview', JSON.stringify({ dish: dish.name, restaurant: group.restaurant.name, message: result.message, trace: result.trace }))
+    assert.equal(result.mode, 'live', 'The deterministic path must not call the unavailable model.')
+    assert.equal(result.usage.input_tokens + result.usage.output_tokens, 0)
+    assert(result.trace.some(t => t.tool === 'get_menu' && t.outcome === 'ok'))
+    const cart = await tool(auth, 'view_cart', {})
+    assert.deepEqual(cart.items.map(line => [line.dish_id, line.quantity, line.unit_price_inr]), [[dish.dish_id, 1, dish.unit_price_inr]])
+    assert.equal(cart.restaurant_id, group.restaurant.restaurant_id)
+    assert.equal(await orderCount(auth), 0)
+    const placed = await message(app, auth, 'Place order.', result.chat_id)
+    assert.equal(placed.kind, 'order')
+    assert.equal(await orderCount(auth), 1)
+    const order = await tool(auth, 'track_order', { order_id: placed.order!.order_id })
+    assert.deepEqual(order.items.map(line => [line.dish_id, line.quantity]), [[dish.dish_id, 1]])
+    assert.equal((await message(app, auth, 'Place order.', result.chat_id)).kind, 'refusal')
+    assert.equal(await orderCount(auth), 1)
+    fullMenuChecks.push({ restaurant_id: group.restaurant.restaurant_id, dish_id: dish.dish_id, outside_shortlist: true })
+  }
+  console.log(JSON.stringify({ suite: 'full_menu_without_provider', passed: fullMenuChecks.length, checks: fullMenuChecks, live_requests: 0 }))
   const failures: { index: number; step: string }[] = []
   const coverage = new Set<string>()
   const restaurants = new Set<string>()

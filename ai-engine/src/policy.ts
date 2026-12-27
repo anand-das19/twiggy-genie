@@ -20,7 +20,8 @@ export function isChatTurn(value: unknown): value is Payloads['ChatTurn'] {
 type ApprovalAction = 'confirm' | 'confirm_high' | 'affirmative' | 'cancel_preview'
 const affirmativeReplies = new Set([
   'yes', 'yes please', 'yes, please', 'confirm', 'confirm the order', 'confirm my order',
-  'place the order', 'place my order', 'yes confirm my order', 'yes, confirm my order',
+  'place order', 'confirm order', 'place the order', 'place my order', 'place this order', 'confirm this order',
+  'go ahead with the order', 'proceed with the order', 'proceed with my order', 'yes order it', 'yes, order it', 'yes confirm my order', 'yes, confirm my order',
   'yes confirm the order', 'yes, confirm the order', 'yes place my order', 'yes, place my order',
 ])
 

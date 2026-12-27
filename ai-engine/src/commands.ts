@@ -14,7 +14,7 @@ function cleanTarget(value: string | undefined): string | null {
   let target = (value ?? '').trim().replace(/^(?:of|the)\s+/i, '')
   if (/^same(?:\s+(?:dish|item|one))?$/i.test(target)) return null
   target = target.replace(/^same(?:\s+(?:dish|item|one))?(?:\s+of)?\s+/i, '')
-    .replace(/\s+(?:to my cart|in my cart)$/i, '')
+    .replace(/\s+(?:to (?:my |the )?cart|in (?:my |the )?cart)$/i, '')
   if (!target || /^(?:it|that|this|them|quantity|qty|its quantity|the quantity|this item|that item|this dish|that dish)$/i.test(target) || /^(?:same(?: item| dish| one)?|the same(?: item| dish| one)?)$/i.test(target)) return null
   return target
 }

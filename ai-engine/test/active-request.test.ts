@@ -36,6 +36,7 @@ function setup(saved: SavedRestrictions = profile) {
   const calls: { name: string; input: any }[] = []
   let reply: Intent | Error = empty
   let options = structuredClone(matches)
+  let shortlist: typeof matches | undefined
   let orders = 0
   const complete = vi.fn<Model['complete']>(async () => {
     if (reply instanceof Error) throw reply
@@ -48,7 +49,7 @@ function setup(saved: SavedRestrictions = profile) {
       let output: unknown
       switch (tool) {
         case 'view_cart': output = cart; break
-        case 'search_restaurants': output = { matches: options }; break
+        case 'search_restaurants': output = { matches: shortlist ?? options }; break
         case 'get_menu': { const match = options.find(option => option.restaurant.restaurant_id === (input as Payloads['MenuInput']).restaurant_id)!; output = { restaurant: match.restaurant, dishes: match.dishes }; break }
         case 'add_to_cart': {
           const edit = input as Payloads['CartEdit']
@@ -79,6 +80,7 @@ function setup(saved: SavedRestrictions = profile) {
     advance: (ms: number) => { now += ms },
     seedCart: (cart: Payloads['Cart']) => { carts.set(auth.user_id, structuredClone(cart)) },
     catalogue: (value: typeof matches) => { options = value },
+    shortlist: (value: typeof matches) => { shortlist = value },
     async turn(text: string, value: Intent | Error, chat_id?: string, mode: 'fixture' | 'live' = 'fixture') {
       reply = value
       return genie(mode).runTurn(auth, { action: 'message', text, turn_id: randomUUID(), ...(chat_id ? { chat_id } : {}) })
@@ -156,7 +158,7 @@ describe('persisted active request', () => {
     expect(app.active?.intent.quantity).toBe(2)
     const preview = await app.turn('Show my order preview.', empty, first.chat_id)
     expect(preview.preview?.cart.items[0].quantity).toBe(2)
-    expect(app.complete).toHaveBeenCalledTimes(1)
+    expect(app.complete).not.toHaveBeenCalled() // Fully specified add and cart operations need no model.
     expect(app.orders).toBe(0)
     expect((await app.turn('Confirm my order.', empty, first.chat_id)).kind).toBe('order')
     expect(app.orders).toBe(1)
@@ -673,5 +675,102 @@ describe('displayed identities and cart operations across turns', () => {
     expect((await send('Cancel my order 123.')).kind).toBe('question')
     expect(app.calls.some(c => c.name === 'cancel_order')).toBe(false)
     expect(app.orders).toBe(1)
+  })
+})
+
+describe('explicit named cart requests from real user wording', () => {
+  it.each(['add', 'preview', 'clarify'] as const)('resolves a complete named add even when extraction says %s', async action => {
+    const app = setup({ ...profile, diet: 'veg', budget_inr: 300 })
+    const response = await app.turn('Add one Schezwan Fried Rice (Regular) from Sweet House 27 for ₹184 and show me the order preview.', {
+      ...empty, action, query: name, restaurant: 'Sweet House 27', quoted_price_inr: 184, quantity: 1,
+    })
+    expect(response).toMatchObject({ kind: 'preview', cart: { total_inr: 184, items: [{ dish_id: 'D0668', quantity: 1 }] } })
+    expect(app.orders).toBe(0)
+  })
+  it('works before any suggestions, even when a provider cannot extract the request', async () => {
+    const app = setup({ ...profile, diet: 'veg', budget_inr: 300 })
+    const response = await app.turn('Add one Schezwan Fried Rice (Regular) from Sweet House 27 for ₹184 and show me the order preview.', new Error('Provider unavailable'), undefined, 'live')
+    expect(response).toMatchObject({ kind: 'preview', cart: { total_inr: 184, items: [{ dish_id: 'D0668', quantity: 1 }] } })
+    expect(app.complete).not.toHaveBeenCalled()
+    expect(app.orders).toBe(0)
+  })
+  it('recognizes plain explicit confirmation without bypassing the preview requirement', async () => {
+    const app = setup()
+    const premature = await app.turn('Place order.', empty)
+    expect(premature.kind).toBe('refusal')
+    expect(app.orders).toBe(0)
+    const preview = await app.turn('Add one Schezwan Fried Rice (Regular) from Sweet House 27 priced at ₹184.', {
+      ...empty, action: 'add', query: name, restaurant: 'Sweet House 27', quoted_price_inr: 184, quantity: 1,
+    })
+    const placed = await app.turn('Place order.', empty, preview.chat_id)
+    expect(placed.kind).toBe('order')
+    expect(app.orders).toBe(1)
+    const duplicate = await app.turn('Place order.', empty, preview.chat_id)
+    expect(duplicate.kind).toBe('refusal')
+    expect(app.orders).toBe(1)
+  })
+})
+
+
+describe('fresh named selection uses full current menus', () => {
+  it.each([
+    ['Aloo Tikki (Regular)', 'Garden 42', 'D1101', 110, 'for ₹110'],
+    ['Veg Hakka Noodles (Combo)', 'Royal Point 3', 'D0057', 184, 'priced at INR 184'],
+    ['Paneer 65 (Large)', 'Coastal Corner 75', 'D1873', 150, 'costing Rs 150'],
+    ['Lemon Rice (Special)', 'Green Kitchen 12', 'D1202', 125, 'for 125'],
+  ])('selects %s at %s even when the shortlist omits the exact dish', async (name, restaurant, id, price, wording) => {
+    const app = setup({ ...profile, diet: 'veg', budget_inr: 400 })
+    const group = { ...matches[1], restaurant: { ...matches[1].restaurant, name: restaurant },
+      dishes: [
+        { ...dish, name: 'Different dish', dish_id: 'D0100', unit_price_inr: price },
+        { ...dish, name, dish_id: id, unit_price_inr: price },
+      ] }
+    app.catalogue([group])
+    app.shortlist([{ ...group, dishes: group.dishes.slice(0, 1) }])
+    const result = await app.turn(`Please add exactly two ${name} from ${restaurant} ${wording} to the cart and show the preview.`, new Error('Provider unavailable'), undefined, 'live')
+    expect(result).toMatchObject({ kind: 'preview', cart: { total_inr: price * 2, items: [{ dish_id: id, quantity: 2 }] } })
+    expect(result.trace.map(t => t.tool)).toEqual(['view_cart', 'search_restaurants', 'get_menu', 'add_to_cart', 'view_cart', 'preview_order'])
+    expect(app.calls.find(c => c.name === 'search_restaurants')?.input.query).toBe(restaurant)
+    expect(app.complete).not.toHaveBeenCalled()
+    expect(app.orders).toBe(0)
+  })
+  it('preserves explicit safety limits on a model-extracted named addition followed by preview', async () => {
+    const app = setup({ ...profile, diet: 'veg', budget_inr: 400 })
+    const group = { ...matches[1], dishes: [{ ...dish, dish_id: 'D0668' }] }
+    app.catalogue([group])
+    app.shortlist([{ ...group, dishes: [{ ...dish, name: 'Different dish', dish_id: 'D0100' }] }])
+    const result = await app.turn('Add one Schezwan Fried Rice (Regular) from Sweet House 27 for ₹184 under ₹300, no peanuts and show me the order preview.', {
+      ...empty, action: 'add', query: name, restaurant: 'Sweet House 27',
+      quoted_price_inr: 184, quantity: 1, budget_inr: 300, allergens: ['peanut'],
+    })
+    expect(result).toMatchObject({ kind: 'preview', cart: { total_inr: 184, items: [{ dish_id: 'D0668', quantity: 1 }] } })
+    expect(app.calls.find(c => c.name === 'add_to_cart')?.input.constraints).toMatchObject({ max_total_inr: 300, exclude_allergens: ['peanut'] })
+    expect(app.complete).toHaveBeenCalledTimes(1)
+    expect(app.orders).toBe(0)
+  })
+  it('does not constrain a new explicit name by a stale, unrelated list', async () => {
+    const app = setup()
+    const old = await app.turn('Find rice.', { ...empty, query: 'rice' })
+    app.advance(300001)
+    const noodles = { ...dish, dish_id: 'D0057', name: 'Veg Hakka Noodles (Combo)' }
+    app.catalogue([{ ...matches[2], dishes: [noodles] }])
+    const result = await app.turn('Add one Veg Hakka Noodles (Combo) from Royal Point 3 for ₹184.', new Error('Provider unavailable'), old.chat_id, 'live')
+    expect(result.cart?.items).toMatchObject([{ dish_id: 'D0057', quantity: 1 }])
+    expect(app.orders).toBe(0)
+  })
+  it.each(['price', 'budget', 'diet', 'allergen', 'closed', 'duplicate'] as const)('does not mutate a named request with a current %s conflict', async (reason) => {
+    const app = setup({ ...profile, diet: 'veg', budget_inr: reason === 'budget' ? 100 : 300, allergens: ['peanut'] })
+    const row = { ...matches[1], restaurant: { ...matches[1].restaurant, is_open: reason !== 'closed' }, dishes: [
+      { ...dish, dish_id: 'D0668', ...(reason === 'price' ? { unit_price_inr: 185 } : {}),
+        ...(reason === 'diet' ? { veg_type: 'nonveg' as const } : {}),
+        ...(reason === 'allergen' ? { allergens: ['peanut' as const] } : {}) },
+      ...(reason === 'duplicate' ? [{ ...dish, dish_id: 'D0669' }] : []),
+    ] }
+    app.catalogue([row])
+    const result = await app.turn('Add one Schezwan Fried Rice (Regular) from Sweet House 27 for ₹184 and show the preview.', new Error('Provider unavailable'), undefined, 'live')
+    expect(result.kind).toBe('question')
+    expect(app.calls.some(c => c.name === 'add_to_cart' || c.name === 'place_order')).toBe(false)
+    expect(app.orders).toBe(0)
+    expect(app.complete).not.toHaveBeenCalled()
   })
 })
