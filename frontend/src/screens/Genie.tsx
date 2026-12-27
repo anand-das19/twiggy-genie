@@ -4,6 +4,11 @@ import { ApiError } from '../api/client'
 import type { ApiClient } from '../api/client'
 import type { Payloads } from '../api/payloads'
 import { formatPrice, formatTimestamp } from './format'
+import { MealTimePanel } from './MealTimePanel'
+import { OrderNotifications } from './OrderNotifications'
+import { appendVoiceTranscript } from '../voice/appendVoiceTranscript'
+import { VoiceInput, type VoiceInputError } from '../voice/VoiceInput'
+import { VoicePlayback } from '../voice/VoicePlayback'
 import ui from '../App.module.css'
 import styles from './Genie.module.css'
 
@@ -58,12 +63,18 @@ function CartDetails({ cart }: { cart: Payloads['Cart'] }) {
   )
 }
 
-function TurnResult({ result }: { result: ChatResult }) {
+const messageMaxLength = 600
+const handleVoiceError = (_code: VoiceInputError) => {
+  // VoiceInput displays the error.
+}
+
+function TurnResult({ result, voiceActive }: { result: ChatResult; voiceActive: boolean }) {
   const { cart, preview, order, matches } = result
   return (
     <article className={styles.reply}>
       <h2>{resultTitle[result.kind]}</h2>
       <p>{result.message}</p>
+      {voiceActive && <VoicePlayback text={result.message} />}
       {matches.length > 0 && (
         <ul className={styles.matches} aria-label="Restaurant results">
           {matches.map(({ restaurant, eta_minutes, dishes }) => (
@@ -195,11 +206,13 @@ function Connection({ api, onSessionExpired }: TokenPanelProps) {
 interface GenieProps {
   api: ApiClient
   active: boolean
+  mealTimeProfileKey: string
+  orderEventsSessionKey: number | null
   onSessionExpired: () => void
   onOrder: (order: Payloads['Order']) => void
 }
 
-export function Genie({ api, active, onSessionExpired, onOrder }: GenieProps) {
+export function Genie({ api, active, mealTimeProfileKey, orderEventsSessionKey, onSessionExpired, onOrder }: GenieProps) {
   const [chatId, setChatId] = useState<string | null>(null)
   const [turns, setTurns] = useState<{ request: ChatTurn; result: ChatResult }[]>([])
   const [draft, setDraft] = useState('')
@@ -213,6 +226,7 @@ export function Genie({ api, active, onSessionExpired, onOrder }: GenieProps) {
   const confirmation = useRef<HTMLDivElement>(null)
   const retry = useRef<HTMLButtonElement>(null)
   const latest = turns.at(-1)?.result
+  const trackedOrders = turns.flatMap(({ result }) => result.order ? [result.order] : [])
 
   useEffect(() => {
     if (!active || sending || (!latest && !error)) return
@@ -298,14 +312,27 @@ export function Genie({ api, active, onSessionExpired, onOrder }: GenieProps) {
       {turns.length === 0 && !pending && (
         <p className={ui.muted}>Use a demo request, such as “Get me a dosa under 400 rupees.”</p>
       )}
+      {active && (
+        <MealTimePanel
+          key={mealTimeProfileKey}
+          selectionDisabled={pending !== null || approval !== null || draft.trim().length > 0}
+          onSelect={(dish, restaurant) => {
+            if (pending || approval || inFlight.current || draft.trim()) return
+            setDraft(`Add one ${dish.name} from ${restaurant.name} for ₹${dish.unit_price_inr}`)
+            messageInput.current?.focus()
+          }}
+        />
+      )}
       <div role="log" aria-label="Chat messages" className={styles.log}>
         {turns.map(({ request, result }) => (
           <div className={styles.exchange} key={request.turn_id}>
             <TurnRequest turn={request} />
-            <TurnResult result={result} />
+            <TurnResult result={result} voiceActive={active} />
           </div>
         ))}
         {pending && <TurnRequest turn={pending} />}
+        <OrderNotifications sessionKey={orderEventsSessionKey} orders={trackedOrders} api={api}
+          onSessionExpired={onSessionExpired} />
       </div>
       {sending && <p role="status" className={ui.muted}>Genie is responding…</p>}
       {error && <p role="alert" className={ui.error}>{error}</p>}
@@ -331,10 +358,16 @@ export function Genie({ api, active, onSessionExpired, onOrder }: GenieProps) {
       <form className={ui.search} onSubmit={submitMessage}>
         <label className={ui.field}>
           Message to Genie
-          <input id="genie-message" ref={messageInput} value={draft} maxLength={600} required
+          <input id="genie-message" ref={messageInput} value={draft} maxLength={messageMaxLength} required
             autoComplete="off" disabled={pending !== null}
             onChange={(event) => setDraft(event.target.value)} />
         </label>
+        {active && pending === null && (
+          <VoiceInput
+            onTranscript={(text) => setDraft((current) => appendVoiceTranscript(current, text, messageMaxLength))}
+            onError={handleVoiceError}
+          />
+        )}
         <button type="submit" className={ui.primary} disabled={pending !== null || !draft.trim()}>Send</button>
       </form>
     </section>

@@ -8,6 +8,8 @@ import type { AppDependencies } from "./index.js";
 import type { Payloads } from "./payloads.js";
 import { createProfiles, type Profile } from "./profile.js";
 import { createReadinessCheck } from "./readiness.js";
+import { createMealTimeHandler } from "./meal-time-http.js";
+import { createOrderEventsHandler } from "./order-events.js";
 import { getValidator, type SchemaName } from "./schemas.js";
 
 export interface HttpConfig {
@@ -158,6 +160,7 @@ export function createHttpRouter(dependencies: AppDependencies, configuration: H
     }));
   });
 
+  router.get("/api/recommendations/meal-time", createMealTimeHandler(dependencies, authenticate));
   router.get("/api/profile", async (request, response) => {
     const { user_id } = await authenticate(request, response);
     response.json({ profile: await profiles.get(user_id) });
@@ -212,6 +215,10 @@ export function createHttpRouter(dependencies: AppDependencies, configuration: H
       response.status(replayed ? 200 : 201).json(order);
     });
     router.get("/api/orders/:order_id", commerceRoute("trackOrder", orderRef));
+    router.get("/api/orders/:order_id/events", createOrderEventsHandler({
+      authenticate,
+      trackOrder: (context, input) => commerce.execute("trackOrder", context, input),
+    }));
     router.post("/api/orders/:order_id/cancel", commerceRoute("cancelOrder", (request) => {
       checkEmptyBody(request);
       return orderRef(request);

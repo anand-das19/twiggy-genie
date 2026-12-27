@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { fixtureMode } from './api'
 import { ApiError } from './api/client'
 import type { ApiClient } from './api/client'
 import type { Payloads } from './api/payloads'
@@ -162,6 +163,8 @@ export function App({ api }: { api: ApiClient }) {
             )}
             {session.profile && (
               <Genie api={api} active={screen === 'genie'} onSessionExpired={expireSession}
+                orderEventsSessionKey={fixtureMode ? null : check}
+                mealTimeProfileKey={JSON.stringify(session.profile)}
                 onOrder={(order) => showReceipt(order, false)} />
             )}
           </>
