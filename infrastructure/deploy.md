@@ -26,7 +26,7 @@ The approved public repository is https://github.com/anand-das19/twiggy-genie on
 
 ## Release candidate publication and recovery
 
-Keep automatic deployment off. Review the approved integration diff and include the approved AI-engine correction after it passes its integration check. Keep private planning records, diagnostic scripts, credentials, and the dataset archive outside the release.
+Keep automatic deployment off. Review the integration diff, including the standalone preview parser correction. Finish local manual acceptance and obtain release approval before publishing. Keep private planning records, diagnostic scripts, credentials, and the dataset archive outside the release.
 
 1. After release approval, advance main to the verified candidate with a fast-forward. Push main and verify the remote SHA.
 2. Use the existing Neon database with migration 003 and the existing seed. This candidate needs no migration or seed run.

@@ -12,6 +12,20 @@
 
 The local acceptance instance uses deterministic AI. Experimental voice input and playback are excluded. Historical live evaluation scores remain separate.
 
+### Preview recovery after a budget refusal
+
+Use a fresh Delhi account with a vegetarian profile, no allergen exclusions, and a default budget of INR 300. Run the scenario while Dosa Junction 51 is open from 10:00 to 23:00 IST. Open Genie and select a meal recommendation to check that it fills the editable draft. Clear that draft before sending these messages.
+
+| Send in Genie chat | Expected result |
+|---|---|
+| Add one Veg Hakka Noodles (Large) from Dosa Junction 51 at INR 286 to my cart and show me the order preview. | Preview shows one serving at INR 286. |
+| Add one more of the same dish and show me the order preview. | Genie refuses the increase. Two servings would cost INR 572. The cart still contains one serving. |
+| show the order preview | Genie shows a fresh preview at INR 286. |
+| Yes, confirm my order. | Genie creates one simulated order and displays its receipt. Wait for **Order accepted** to appear automatically in chat. |
+| Yes, confirm my order. | Genie declines the second approval. Order history still shows one order. |
+
+Check that Genie has no microphone or read-aloud controls.
+
 At the earlier integration checkpoint, 87 frontend, 88 backend, 244 AI-engine and 95 MCP tests passed. One optional live AI test was skipped. Nine browser scenarios passed against isolated PostgreSQL, including the combined scenarios at 360 px and 1280 px and the saved-profile refresh. Those results describe the earlier checkpoint. Run catalogue-dependent browser scenarios during restaurant opening hours.
 
 This guide uses existing verified results and seeded catalogue facts. It is not a new live rehearsal. Run each live step with the entrant before the presentation. Do not claim a step passed unless you observe it in that rehearsal.
