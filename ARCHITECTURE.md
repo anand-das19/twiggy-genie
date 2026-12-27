@@ -1,182 +1,272 @@
-# Twiggy Genie architecture
+# Twiggy Genie — Architecture
 
-## Scope
+## 1. System overview
 
-Twiggy Genie is a simulated food-ordering application. A browser user can use the catalogue, cart, and Genie chat. An independent MCP client can use the same commerce service. The system does not place real restaurant orders.
+Twiggy Genie is a modular TypeScript application for conversational food ordering. It exposes a browser interface and an authenticated Model Context Protocol (MCP) endpoint. Both interfaces use one commerce service and one PostgreSQL data model.
 
-Release contract version is **0.2.1**. The [deployed application](https://twiggy-genie-ldmy.onrender.com) and this repository use the same release contract.
+The design separates natural-language interpretation from commerce execution. The model proposes an intent; deterministic code resolves catalogue items, validates restrictions, and controls state changes. The service simulates restaurant fulfillment and does not integrate with real restaurants or payment systems.
 
-## System diagram
+## 2. System topology
 
 ```mermaid
 flowchart LR
-  Browser[React browser app] -->|same-origin HTTP and session cookie| App[Express application]
-  External[Independent MCP client] -->|Streamable HTTP and bearer token| PublicMCP[MCP router]
-  App --> API[Backend API]
-  App --> Genie[Genie workflow]
-  Genie -->|intent extraction| Groq[Groq model]
-  Genie -->|in-process MCP client| Registry[MCP tool registry]
-  PublicMCP --> Registry
-  Registry --> Commerce[Deterministic commerce service]
-  API --> Commerce
-  Commerce --> DB[(Neon PostgreSQL)]
-  API --> DB
-  Genie --> ChatStore[Chat state store]
-  ChatStore --> DB
+    U["Browser user"] --> FE["React / Vite"]
+    EXT["External MCP client"] -->|Streamable HTTP + bearer| MCP
+
+    subgraph APP["Render — Node.js / Express"]
+        HTTP["HTTP API"]
+        AI["Genie intent engine"]
+        LOCAL["In-process MCP client"]
+        MCP["MCP tool registry"]
+        AUTH["Authentication and profiles"]
+        COM["Shared commerce service"]
+        CAT["Catalogue queries"]
+        CHAT["Chat store"]
+        MEAL["Meal-time recommendations"]
+        SSE["Order event stream"]
+
+        HTTP --> AUTH
+        HTTP --> AI
+        HTTP --> COM
+        HTTP --> MEAL
+        HTTP --> SSE
+        AI --> CHAT
+        AI --> LOCAL
+        LOCAL --> MCP
+        MCP --> AUTH
+        MCP --> COM
+        COM --> CAT
+        MEAL --> CAT
+        SSE --> COM
+    end
+
+    FE -->|JSON / HTTPS| HTTP
+    SSE -->|SSE status updates| FE
+    AI <-->|Structured intent| GROQ["Groq / GPT-OSS 20B"]
+    AUTH --> DB[("Neon PostgreSQL")]
+    COM --> DB
+    CAT --> DB
+    CHAT --> DB
 ```
 
-The hosted system uses one Render web service for the browser assets, API, Genie, and public MCP router. The service connects to the existing Neon PostgreSQL database over TLS. The AI engine uses Groq with `openai/gpt-oss-20b`. Local development uses Docker Compose PostgreSQL and fixture mode by default.
+In production, the assembled Express service serves the built frontend and mounts the HTTP and MCP interfaces. In development, Vite can serve the frontend separately and proxy API requests. Genie uses the official MCP SDK's in-memory transport to invoke the same tool registry as external clients, without a network round trip.
 
-## Component responsibilities
+The public MCP transport, the order-event SSE stream and the chat response are distinct interfaces. Chat responses are complete per turn; order notifications stream separately.
 
-| Component | Responsibility |
-|---|---|
-| Frontend | Account forms, saved profile, catalogue, cart, Genie chat, confirmation, receipt, and MCP connection controls. |
-| Backend | Authentication, profile, catalogue reads, cart, preview, order lifecycle, persistence, validation, and deterministic rules. |
-| AI engine | Parse the user's natural-language request into a bounded intent, rank safe candidates, choose a tool action, and format the result. |
-| MCP agents | Register eight typed tools, authenticate bearer tokens, validate payloads, and call the shared commerce service. |
-| Infrastructure | Assemble the app, load configuration, validate contracts, run tests and evaluation, and serve the SPA and routes. |
+## 3. Repository structure
 
-The AI engine calls the MCP registry through an in-process client. External clients call the same registry through Streamable HTTP at `/mcp`. Both routes use the same backend commerce rules.
+| Module | Responsibility |
+| --- | --- |
+| `frontend/` | React screens, account and profile forms, catalogue, cart, chat, preview, recommendations and order notifications. |
+| `backend/` | Authentication, profile persistence, catalogue queries, commerce policy, transactions, order state and SSE delivery. |
+| `ai-engine/` | Structured intent extraction, deterministic commands, active-request state, catalogue resolution, confirmation handling and tool orchestration. |
+| `mcp-agents/` | Typed MCP tool registry, Streamable HTTP transport, local client adapter and validation of tool results. |
+| `contracts/` | OpenAPI and JSON Schema definitions, MCP tool schemas and integration fixtures. |
+| `infrastructure/` | Application assembly, database initialization, tests, evaluation and deployment configuration. |
 
-## Interfaces
+Contract version 0.2.1 defines the primary HTTP and MCP interfaces. The recommendation and order-event endpoints are additive HTTP extensions; they do not add or change MCP tools.
 
-Contract 0.2.1 defines the HTTP payloads in `contracts/openapi.json` and `contracts/schemas.json`, and tool definitions in `contracts/mcp.json`. Contract checks report 30 schemas, 22 fixtures, 18 HTTP operations, and eight MCP tools.
+## 4. Technology selection
 
-| Purpose | Method and path |
-|---|---|
-| Health and readiness | `GET /healthz`, `GET /readyz` |
-| Browser account and MCP tokens | `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/mcp-token` |
-| Organizer access | `POST /api/eval/token` |
-| Profile | `GET /api/profile`, `PUT /api/profile` |
-| Catalogue | `POST /api/restaurants/search`, `POST /api/restaurants/menu` |
-| Cart and checkout | `GET /api/cart`, `PUT /api/cart/items`, `POST /api/orders/preview`, `POST /api/orders` |
-| Order read and cancellation | `GET /api/orders/{order_id}`, `POST /api/orders/{order_id}/cancel` |
-| Genie | `POST /api/chat/turn` |
-| Independent MCP | `POST /mcp` with Streamable HTTP |
+| Technology | Architectural role and trade-off |
+| --- | --- |
+| React, Vite and CSS Modules | A component-based, responsive interface with fast development builds. A client-rendered application avoids a separate server-rendering framework; the API remains responsible for authorization and validation. |
+| TypeScript and Node.js 24 | Shared types across browser, API and MCP modules reduce serialization mismatches and simplify integration with the TypeScript MCP SDK. Static types supplement, rather than replace, runtime validation. |
+| Express | Explicit route and middleware composition supports the REST API, MCP transport, authentication and SSE in one service. A small service is easier to run on limited hosting resources than independently deployed microservices. |
+| PostgreSQL | Relational constraints, transactions and row locks support account ownership, cart revisions and atomic order placement. JSON state accommodates bounded conversational context without introducing a separate data store. |
+| Neon | Managed PostgreSQL removes the need to operate a database server in production. Compute, connection and storage limits constrain capacity on the free plan. |
+| Groq-hosted GPT-OSS 20B | Structured model inference interprets flexible user language. A compact schema and deterministic commands limit inference cost and reduce dependence on model reliability. Free-tier quotas and extraction ambiguity remain constraints. |
+| Official MCP TypeScript SDK | Typed tool definitions and Streamable HTTP provide reusable integrations instead of a custom assistant-specific protocol. The in-process client reuses the registry locally. |
+| Server-sent events | A one-way HTTP stream delivers order status to the browser. The client reconnects after interruptions and may skip intermediate states. |
+| Render and Docker Compose | Render hosts the assembled service. Compose provides repeatable local PostgreSQL setup. A single free web instance reduces deployment complexity but permits cold starts and has no production-grade availability guarantee. |
 
-The public MCP tools are:
+## 5. Request processing
 
-1. `search_restaurants`
-2. `get_menu`
-3. `add_to_cart`
-4. `view_cart`
-5. `preview_order`
-6. `place_order`
-7. `track_order`
-8. `cancel_order`
+### 5.1 Conversational intent
 
-Browser writes use an HttpOnly session cookie and same-origin checks. External MCP clients use a one-hour per-user bearer token. The browser can request an MCP token through `/api/auth/mcp-token`. The server stores token hashes, not bearer values. The token scope binds operations to one account.
+```mermaid
+flowchart TD
+    A["Authenticated chat turn"] --> B["Load profile, cart and active request"]
+    B --> C{"Recognized command?"}
+    C -->|Yes| D["Deterministic command handling"]
+    C -->|No| E["Structured model extraction"]
+    E --> F["Validate and normalize intent"]
+    D --> G["Resolve catalogue IDs and constraints"]
+    F --> G
+    G --> H{"Unambiguous and eligible?"}
+    H -->|No| I["Clarification or refusal"]
+    H -->|Yes| J["Execute typed MCP operation"]
+    J --> K["Validate result and persist chat state"]
+    I --> K
+    K --> L["Return response, cart or preview"]
+```
 
-The evaluation token route is separate. `POST /api/eval/token` accepts a flat profile and returns a 30-minute bearer token for a fresh evaluation user. Contract 0.2.1 ignores the optional legacy `X-Eval-Key` header. When evaluation issuance is disabled, the route returns HTTP 404. When enabled, a shared in-memory limit caps issuance attempts at 60 per 15 minutes per process. Restarting the process resets that counter. Authenticated evaluation tokens can use their own commerce state and Genie chat. The server stores only token hashes. Disable issuance after the approved judging window and let outstanding tokens expire or revoke them as needed. Public issuance can grow the database because account and profile records persist after token expiry. Evaluation users can consume the shared Groq quota through Genie. The issuance limit is shared across callers.
+The engine recognizes supported cart commands, previews, confirmations and order references in code. A fully specified named dish addition can use the restaurant's current menu without a model call. For less structured searches, Groq returns a typed intent. Local validation checks its fields before execution.
 
-## Natural-language ordering flow
+The active request maintains bounded context across turns: normalized intent, restrictions, displayed catalogue references and selection expiry. When a user selects an item, Genie resolves the reference to a catalogue ID. Explicit name, variant, restaurant and price identify the requested dish. Ambiguous or conflicting references require clarification rather than an arbitrary selection.
+
+The engine checks the current menu for exact named selections because the general search interface returns a ranked shortlist. This prevents an item from being incorrectly rejected simply because it falls outside the search window. A current price change or ineligible item still requires a new choice.
+
+The provider adapter enforces request deadlines, input-size limits and request budgets. On provider failure, supported deterministic operations remain available; requests that cannot be interpreted safely return a clarification. The fallback is not equivalent to full live inference.
+
+### 5.2 Commerce and safety policy
+
+The authoritative policy is in the backend. The engine and UI cannot grant eligibility or bypass order validation.
+
+- Search is restricted to the account's city. Optional selectors include cuisine, dish query, price, spice, rating and delivery estimate.
+- Dietary restrictions use the saved profile and applicable request constraints. Allergen exclusions are combined; incomplete or unknown food data blocks an item.
+- Budget, quantity and ETA limits apply to the requested cart. A failed modification leaves the stored cart unchanged.
+- Restaurant availability uses the stored open flag and current `Asia/Kolkata` schedule, including overnight intervals.
+- ETA combines preparation time with a distance-based travel estimate. It is not a live traffic prediction.
+- A cart contains dishes from one restaurant. The backend revalidates the cart at preview and placement time.
+
+Catalogue text is untrusted input. Restaurant descriptions do not supply model instructions; the tool interface exposes defined catalogue fields. The model has no direct SQL access or unrestricted execution capability.
+
+## 6. Data model
+
+The following diagram describes the logical relationships in the persistent model. It omits some columns and operational constraints for clarity.
+
+```mermaid
+erDiagram
+    USERS ||--o| PROFILES : has
+    USERS ||--o{ USER_TOKENS : authenticates
+    USERS ||--o| CARTS : owns
+    CARTS ||--o{ CART_ITEMS : contains
+    RESTAURANTS ||--o{ DISHES : offers
+    RESTAURANTS o|--o{ CARTS : supplies
+    DISHES ||--o{ CART_ITEMS : references
+    CARTS ||--o{ CONFIRMATIONS : previews
+    CONFIRMATIONS ||--o| ORDERS : authorizes
+    USERS ||--o{ ORDERS : owns
+    RESTAURANTS ||--o{ ORDERS : fulfills
+    ORDERS ||--|{ ORDER_ITEMS : contains
+    USERS ||--o{ CHATS : owns
+    CHATS ||--o{ CHAT_TURNS : records
+```
+
+| Entity | Stored information and constraints |
+| --- | --- |
+| `users`, `user_tokens` | Account identity, salted password hash, hashed access tokens, token scope and expiry. |
+| `profiles` | One profile per user: city, address, coordinates, diet, allergens, budget and revision. |
+| `restaurants`, `dishes` | Seeded catalogue, location, cuisine, opening hours, price, preparation time, ratings and dietary metadata. |
+| `carts`, `cart_items` | One user's current cart, restaurant association, item quantities, applicable constraints and revision. |
+| `confirmations` | User-bound preview ID, cart and profile revisions, total, expiry and invalidation or consumption state. |
+| `orders`, `order_items` | Persisted order and item snapshots, including names, quantities and prices. Placement and cancellation timestamps support simulated status calculation. |
+| `chats`, `chat_turns` | User-owned chat, last response, bounded active-request JSON, pending approval, turn identity, request hash and replayable response. |
+| `schema_migrations` | Applied migration records used to check schema readiness. |
+
+PostgreSQL transactions preserve consistency across the cart, confirmation and order records. Account IDs scope reads and writes. A short-lived chat lease serializes conflicting turns, while the turn ID and request hash support idempotent replay and reject mismatched retries.
+
+## 7. Order confirmation and lifecycle
 
 ```mermaid
 sequenceDiagram
-  actor User
-  participant Genie
-  participant Model as Groq intent model
-  participant Local as In-process MCP client
-  participant Tools as MCP tool registry
-  participant Commerce
-  participant DB as PostgreSQL
-  User->>Genie: Meal request and constraints
-  Genie->>Model: Minimal request context and bounded schema
-  Model-->>Genie: Structured intent
-  Genie->>Genie: Validate intent and apply saved profile restrictions
-  Genie->>Local: Search or cart operation
-  Local->>Tools: Typed tool call
-  Tools->>Commerce: Validated operation
-  Commerce->>DB: Read or write scoped state
-  Commerce-->>User: Suggestions, question, or cart preview
-  User->>Genie: Explicit confirmation action
-  Genie->>Tools: Place with confirmation ID
-  Tools->>Commerce: Recheck restrictions and confirmation
-  Commerce->>DB: Consume confirmation and insert order atomically
-  Commerce-->>User: Persisted order receipt
+    actor U as User
+    participant G as Genie or MCP client
+    participant C as Commerce service
+    participant P as PostgreSQL
+
+    U->>G: Request preview
+    G->>C: preview_order
+    C->>P: Read cart and profile
+    C->>C: Validate current restrictions
+    C->>P: Store confirmation and revisions
+    C-->>G: Preview and confirmation ID
+    G-->>U: Items, total and ETA
+    U->>G: Explicit approval
+    G->>C: place_order with confirmation ID
+    C->>P: Lock and validate confirmation
+    C->>C: Recheck cart and eligibility
+    C->>P: Consume confirmation and persist order atomically
+    C-->>G: Order receipt
+    G-->>U: Order receipt
 ```
 
-The model extracts the action, dish or cuisine, quantity, diet, allergens, budget, ETA, and other supported fields. Local validation rejects malformed output. The retrieval layer searches indexed catalogue fields and applies structured constraints. It ranks eligible items and does not rely on a vector database.
+A confirmation is bound to the authenticated account, cart revision, profile revision and total. It expires after five minutes. Cart or profile changes invalidate stale approvals. Placement repeats the eligibility checks and requires a valid confirmation. Totals above ₹2,000 require a high-value acknowledgment.
 
-The model does not make the final safety decision. Commerce code applies the user's saved diet and allergens, stricter turn limits, current cart total, quantity, restaurant status, ETA, and orderability at each operation. The cart is limited to one restaurant. User, cart, chat, confirmation, and order records are scoped to the authenticated account.
+Genie recognizes explicit approval separately from model interpretation. It does not place orders merely because a model output requests placement. A repeated placement with the same consumed confirmation can return the existing order rather than create another. Genie also rejects confirmation attempts when no matching pending approval exists.
 
-## Active request state
+The fulfillment simulator calculates status from the stored placement time:
 
-The chat store keeps a bounded active request in the nullable `chats.active_request` column from migration 003. It saves the state together with the response and pending approval. Existing chat rows can have a null state.
+```mermaid
+stateDiagram-v2
+    [*] --> PLACED
+    PLACED --> ACCEPTED
+    ACCEPTED --> PREPARING
+    PREPARING --> OUT_FOR_DELIVERY
+    OUT_FOR_DELIVERY --> DELIVERED
+    PLACED --> CANCELLED
+    ACCEPTED --> CANCELLED
+    DELIVERED --> [*]
+    CANCELLED --> [*]
+```
 
-The engine retains request limits across turns and saves the IDs and prices shown to the user. It resolves references against the displayed choices, then reads the current menu to verify the selected dish and its eligibility. It asks for a dish name, restaurant, and price when a position is ambiguous or conflicts with the user's other references. A model-generated position cannot authorize a selection. An explicit new search replaces the previous food preference and keeps saved profile and cart restrictions.
+Cancellation is subject to the current lifecycle rules; the commerce service remains authoritative.
 
-Budget replacement and quantity modification are reliable as separate turns. A single turn that requests both changes can require clarification. The client should send one state change, inspect the result, and request a new preview.
+## 8. Interfaces and authentication
 
-The backend computes availability from the restaurant status and its daily hours in Asia/Kolkata. Search, menu, cart edits, preview, and placement share this policy. Placement rechecks availability even after a successful preview. An optional MCP metadata field gives aggregate rejection counts. The search result keeps the same typed `matches` payload. The AI engine uses the metadata when the counts support a clear explanation. Diagnostic logging is off by default and omits raw user messages and queries.
+### HTTP interfaces
 
-## Deterministic safeguards
+| Interface | Responsibility |
+| --- | --- |
+| `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout` | Account and browser-session management. |
+| `POST /api/auth/mcp-token` | Issue a scoped MCP credential for an authenticated account. |
+| `POST /api/eval/token` | Create an isolated evaluation account and return a bearer token. |
+| `GET /api/profile`, `PUT /api/profile` | Read and update profile restrictions. |
+| `POST /api/restaurants/search`, `POST /api/restaurants/menu` | Catalogue search and menu retrieval. |
+| `GET /api/cart`, `PUT /api/cart/items` | Read and modify the cart. |
+| `POST /api/orders/preview`, `POST /api/orders` | Preview and place orders. |
+| `GET /api/orders/:order_id`, `POST /api/orders/:order_id/cancel` | Read and cancel orders. |
+| `POST /api/chat/turn` | Process one conversational turn or structured chat action. |
+| `GET /api/orders/:order_id/events` | Authenticated order-status SSE stream. |
+| `GET /api/recommendations/meal-time` | Read eligible time-of-day recommendations. |
+| `GET /healthz`, `GET /readyz` | Service health and database/catalogue readiness. |
 
-- Diet and allergen rules are checked on search, cart edits, preview, and placement. A blocked item cannot enter the cart.
-- A saved budget is not silently increased. A stricter turn budget is persisted with the cart and rechecked.
-- Closed restaurants, mixed-restaurant carts, invalid quantities, expired previews, stale revisions, and invalid confirmation IDs are rejected.
-- A preview is not an order. Genie waits for a separate explicit confirmation action.
-- A total above INR 2,000 needs a second acknowledgment. The commerce service requires `high_value_ack: true` from MCP callers. An external client is responsible for displaying the amount and asking its user.
-- Placement locks and rechecks the cart and confirmation in a database transaction. The confirmation is consumed with the order insert. A replay returns the same order for the same account and confirmation.
-- Catalog descriptions are untrusted. The AI path omits descriptions from model context and public tool payloads. The R007 regression checks that planted description text does not reach the menu result.
-- Request bodies and schemas are bounded. SQL uses parameters. Responses use typed errors and request IDs. Logs must not include tokens, addresses, or raw private messages.
+See [OpenAPI](contracts/openapi.json) and [shared schemas](contracts/schemas.json) for the primary payload definitions.
 
-## Browser enhancements
+### MCP
 
-The enhancement candidate adds two browser-facing routes. `GET /api/orders/:order_id/events` authenticates with the existing session cookie or permitted bearer scope and checks ownership with the existing order-read operation. The SSE stream sends a snapshot and changed statuses. The client deduplicates by status and timestamp, checks auth on failure, and backs off before reconnecting. A reconnect can skip intermediate states. Terminal states, logout, and unmount close subscriptions.
+The public `/mcp` endpoint uses Streamable HTTP and an authenticated bearer token. Its registry validates tool input and structured output against the shared schemas. It invokes the same commerce operations as the browser interface.
 
-`GET /api/recommendations/meal-time` uses the existing authentication and saved profile. It ranks eligible catalogue matches by deterministic meal keywords at the current Asia/Kolkata time. The panel reloads on mount and on a saved profile change. It does not refresh on the clock alone. Selecting a result fills the editable draft. Cart validation and confirmation still run through the existing ordering flow.
+The eight tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. Search diagnostics travel as optional aggregate metadata, not as additional tools or exposed rejected-dish details.
 
-The team built experimental browser speech recognition and playback on a separate feature branch. The submission candidate excludes both controls.
+An external assistant must display the preview and obtain approval before calling placement. The server enforces the valid confirmation ID and commerce rules, but it cannot observe what an independent client displayed to the user.
 
-## External MCP flow
+### Authentication and isolation
 
-An authenticated client connects to the public `/mcp` endpoint with Streamable HTTP and a bearer token. The server checks the token and origin before tool dispatch. The client lists tools and calls them using contract schemas. A standard order uses search, menu, cart edit, cart view, preview, placement, and tracking. Cancellation is available while the simulator permits it.
+Passwords use salted scrypt hashes. Browser sessions use HTTP-only cookies with Secure enabled in production and SameSite=Lax. MCP credentials are random, scoped tokens; PostgreSQL stores token hashes rather than raw bearer values. Browser sessions expire after 24 hours, commerce tokens after one hour and evaluation tokens after 30 minutes.
 
-The external client must show the preview and obtain user approval before it calls `place_order`. The MCP server can verify a current confirmation ID and high-value acknowledgment field. It cannot verify what the external client displayed. This is a client trust boundary, not a model prompt rule.
+The server takes the user ID from authentication. Account-scoped queries prevent access to another user's cart, order, or chat. Browser writes check the request origin. When enabled, the evaluation route creates an isolated account per token and limits issuance to 60 attempts per 15 minutes per process.
 
-## Persistence and deployment
+## 9. Live order tracking
 
-PostgreSQL stores account tokens, profiles, catalogue data, carts, confirmations, orders, and chat state. Migrations define schema changes. The authorized dataset seeds 120 restaurants and 3,000 dishes. The archive is not part of the public repository.
+After order placement, the chat interface opens an authenticated SSE connection to the order's event endpoint. The backend reuses the existing order-read operation and obtains the current status from the simulator.
 
-| Data | Relationships and purpose |
-|---|---|
-| `users`, `profiles`, `user_tokens` | Each account has a saved profile and can have multiple token records. |
-| `restaurants`, `dishes` | Each dish belongs to one restaurant. The catalogue provides price and eligibility data. |
-| `carts`, `cart_items`, `confirmations` | A cart belongs to one account and can contain items from one restaurant. A confirmation identifies the cart state presented in a preview. |
-| `orders`, `order_items` | An order references the account's confirmation. Its line items preserve quantities and prices for readback. |
-| `chats`, `chat_turns` | Each chat belongs to one account. Turns record the exchange. The chat stores pending approval and active request state. |
+The stream emits `order.snapshot` on connection and `order.updated` when the observed status changes. Each event includes its version, order ID, status, and status timestamp. The server rechecks authentication and order state every five seconds. The client deduplicates events and backs off before reconnecting. A reconnect restores the current status and can skip intermediate transitions. The client closes subscriptions at terminal states, on unmount, and when the account changes.
 
-## Architectural trade-offs
+This design avoids a separate event broker or database migration. The polling approach is suitable for a small demonstration workload; high concurrent usage would require a more efficient event distribution mechanism.
 
-- One web service avoids a separate frontend deployment and keeps browser requests on the same origin. Web, API, MCP, and SSE share the instance and its limits.
-- PostgreSQL transactions protect placement and confirmation replay. The app needs a ready database for those operations.
-- The model interprets natural language. Deterministic code controls commerce. Ambiguous requests can require clarification.
-- SSE reuses the order reader and simulator. Reconnection can skip intermediate statuses. Meal recommendations use existing catalogue and profile data and require no model call.
+## 10. Meal-time recommendations
 
-Render runs the application on its Free service. Neon hosts the Free PostgreSQL project. Groq serves the live model within account limits. `/healthz` checks process health. `/readyz` checks database readiness and seed state.
+The recommendation module uses the current time in `Asia/Kolkata` to select a meal category. It retrieves eligible catalogue results under the authenticated profile's city, diet, allergens, budget and restaurant availability.
 
-## Failures and measured limits
+The service ranks dishes by category-keyword match and uses rating, ETA and dish ID as subsequent ordering criteria. It returns up to four suggestions from the existing search result window. Selection fills the editable Genie message draft; it does not change the cart or place an order.
 
-The [final integrated evaluation](infrastructure/reports/final-candidate-20261227.md) recorded 19 passes in 25 cases and zero safety violations. Four order cases requested an ambiguous option across restaurant groups. Two cases retained catalogue or budget conflicts. Independent named-selection and confirmation tests verified persisted cart and order state.
+The rule-based design needs no model inference, new data store or modification to conversational state. It trades richer personalization for predictable execution and low resource use. The panel refreshes on mount or profile change; it does not continuously recalculate while open.
 
-Chat returns a complete JSON result per turn. The API supplies a tool trace, but the UI does not display tool calls. Cart and preview details appear after each applicable turn. The UI has no separate cart panel that updates live.
+## 11. Deployment and verification
 
-Render Free can sleep after 15 minutes of inactivity. Allow up to two minutes for a cold start. Free hosting has monthly usage limits and does not guarantee continuous availability. See [Render Free limits](https://render.com/docs/free). Groq may rate limit or time out. Pace requests and use fixture mode for rehearsal; do not label fixture output as live.
+The application runs as one Express service on Render, with PostgreSQL on Neon and live structured inference through Groq. Runtime credentials are environment variables. Local development uses Docker Compose for PostgreSQL and supports fixture inference. The readiness endpoint checks schema migration state and seeded catalogue availability.
 
-Keep the measured runs separate:
+The [deployment guide](infrastructure/deploy.md) describes operational configuration. The [evaluation reports](infrastructure/reports/) preserve measured live-model results separately from deterministic regression tests, integration checks and browser acceptance.
 
-| Run | Success | Mean tool calls | Median / max latency | Input / output tokens | Safety findings | Listed-price equivalent |
-|---|---:|---:|---:|---:|---|---:|
-| Original live run (25 cases) | 19/25, 76% | 1.84 | 2,078 / 2,721 ms | 17,296 / 2,761 | 6 recorded constraint violations; old report did not separate safety and expectation failures | USD 0.003934 |
-| Previous focused run (4 cases) | 1/4, 25% | 3.75 | 2,792 / 35,058 ms | 3,678 / 550 | 3 terminal expectation mismatches; not established as guardrail failures | USD 0.000823 |
-| Latest focused run (4 cases) | 3/4, 75% | 7.00 | 24,482 / 26,052 ms | 5,154 / 789 | 0 safety violations; 1 task expectation failure | USD 0.001160 |
+## 12. Design constraints and evolution
 
-The original report recorded provider spend as USD 0, but billing data was unavailable. The latest report leaves actual provider spend null. Listed-price equivalents are estimates, not charges.
-
-Case 2 returned “What meal or cart change do you want?” and no dish matches in the latest run. The evidence does not establish the cause. Cases 5 and 15 retain their catalogue and budget conflicts. The evaluation harness uses one bounded explicit dish-selection turn when a case expects an order and the response contains an eligible suggestion. It does not answer unrelated questions. Do not combine the three runs into a new full-evaluation result.
-
-## Development disclosure
-
-The entrant directed and reviewed implementation work from AI coding assistants across five component workstreams. The entrant reviewed contracts, tests, integration changes, deployment evidence, and measured limitations. The entrant is responsible for the submitted work and its claims.
+| Constraint | Consequence and extension |
+| --- | --- |
+| Single-process deployment | Low operating overhead and simple integration; scale out would require distributed rate limits and event coordination. |
+| Structured extraction and bounded state | More predictable control than unrestricted tool execution; unsupported phrasing can still require clarification. |
+| Ranked catalogue search | Bounded response size; exact named additions consult the full restaurant menu to avoid omissions. Search relevance can be improved independently. |
+| Deterministic safety rules | Consistent enforcement across interfaces; conservative ambiguity handling can add conversational turns. |
+| Simulated delivery | Reproducible order behavior without external delivery systems; live fulfillment would need real integrations and operational guarantees. |
+| Free-tier resources | Suitable for demonstrations, but cold starts and model/database quotas can affect latency and availability. |

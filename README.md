@@ -1,188 +1,155 @@
+<div align="center">
+
 # Twiggy Genie
 
-Twiggy Genie is a food ordering demo for people who use AI assistants. Users can order through Genie chat or an independent Model Context Protocol (MCP) client. Both paths use the same commerce rules.
+Find dishes, build a cart, and place simulated orders in chat or through a compatible Model Context Protocol (MCP) client.
 
-**Repository:** [anand-das19/twiggy-genie](https://github.com/anand-das19/twiggy-genie)\
-**Application:** [twiggy-genie-ldmy.onrender.com](https://twiggy-genie-ldmy.onrender.com)\
-**MCP endpoint:** [https://twiggy-genie-ldmy.onrender.com/mcp](https://twiggy-genie-ldmy.onrender.com/mcp)
+[**Try Twiggy Genie**](https://twiggy-genie-ldmy.onrender.com/) · [**MCP integration**](#connect-an-ai-assistant) · [**Architecture**](ARCHITECTURE.md)
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for system design and data flows. See [infrastructure/demo.md](infrastructure/demo.md) for the demo guide.
+![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 
-## Three-line description
+</div>
 
-Twiggy Genie lets people find and order food through a web chat or any compatible MCP client.\
-The AI extracts intent; PostgreSQL-backed commerce code checks the catalogue, user limits, and order state.\
-Every Genie order needs an explicit confirmation, and the external MCP server exposes the same eight typed tools.
+## Overview
 
-## Problem and solution
-
-People should be able to ask for a meal in everyday language. They should not need to repeat their diet, allergens, budget, or delivery time in each request. Twiggy Genie stores a demo profile and searches a seeded catalogue. The user can review a cart, see a preview, and confirm an order.
-
-The model interprets the request. It does not decide whether a dish is safe or place an order. Commerce code checks restrictions when it searches, edits a cart, creates a preview, and places an order.
+Twiggy Genie uses your saved diet, allergen exclusions, and budget to search a catalogue of 120 restaurants and 3,000 dishes across six Indian cities. The same commerce rules apply in the web app and through MCP.
 
 ## Features
 
-The enhancement candidate adds live order updates in Genie chat and time-of-day meal suggestions based on the saved profile. The application link above points to the protected production release until the candidate is approved and deployed. Browser voice input and playback were implemented experimentally and excluded from the submission candidate.
+| Feature | Experience |
+| --- | --- |
+| **Conversational ordering** | Describe a meal, select a dish, change its quantity and review the cart in chat. |
+| **Smart food discovery** | Find dishes by price, cuisine, dietary preference, spice level, rating and estimated delivery time. |
+| **Personalized meal suggestions** | Explore breakfast, lunch, snack, dinner and late-night recommendations based on the time of day and saved preferences. |
+| **Profile-based safeguards** | Exclude incompatible dishes, enforce spending limits and prevent orders from closed restaurants. |
+| **Review before ordering** | Check the items, quantities, price and estimated arrival. Every Genie order requires explicit confirmation. |
+| **Live order tracking** | Receive automatic status updates in chat as the simulated order progresses. |
+| **AI assistant integration** | Connect external MCP clients to the same authenticated catalogue, cart and order operations. |
 
-- Sign up, sign in, and save a city, address, diet, allergens, and budget.
-- Search restaurants and dishes by city and supported filters.
-- Edit a single-restaurant cart and review its total and estimated arrival time.
-- Place, track, and cancel simulated orders.
-- Use Genie chat with a separate confirmation action before order placement.
-- Connect an independent MCP client to eight typed tools over Streamable HTTP.
-- Enforce account isolation, diet, allergen, budget, restaurant-open, quantity, and confirmation checks in code.
-- See simulated order status updates in chat after placing an order.
-- Select an eligible meal recommendation to fill the editable Genie draft. Send it yourself when ready.
+Twiggy Genie uses simulated fulfillment. It does not charge users, contact real restaurants or dispatch deliveries.
 
-The order lifecycle is simulated. It is not a real food delivery service.
+## Get started
 
-## Technology
+1. Open the [live application](https://twiggy-genie-ldmy.onrender.com/).
+2. Select **Create an account** to register a test account.
+3. Open **Profile** and save your city, dietary preference, allergens and budget.
+4. Open **Genie chat**, or browse the catalogue directly.
+5. Select a dish, review the order preview and confirm only when ready.
 
-Node.js 24, TypeScript, Express, React, Vite, PostgreSQL, Neon, Render, Groq, and the official TypeScript MCP SDK. Shared JSON Schemas define HTTP payloads and MCP tool inputs and outputs. Release contract version is 0.2.1.
+Try these requests during restaurant opening hours:
 
-## Live access
+- “Show me spicy vegetarian dishes under ₹300 without peanuts.”
+- “Add one Veg Hakka Noodles (Large) from Dosa Junction 51 at INR 286 to my cart and show me the order preview.” Use the Delhi profile and verify the current menu first.
+- “Add one more of the same dish.”
+- “Show the order preview.”
+- “Track my order.”
 
-Open the [web application](https://twiggy-genie-ldmy.onrender.com). Render Free can sleep after 15 minutes of inactivity. Allow up to two minutes for a cold start and retry `/readyz` if needed. Free hosting has monthly usage limits and does not guarantee continuous availability. See [Render Free limits](https://render.com/docs/free).
+For precise selection, include the dish name, restaurant and price from the current results. Use separate turns for a change to the budget and a change to the quantity.
 
-Select **Sign up** and create your own account. Open **Profile**, select a demo city, and save your dietary preferences, allergens, and budget. The organizer token route below also creates a fresh isolated account for MCP testing.
+The live service can take time to start after inactivity. If necessary, wait for the [readiness endpoint](https://twiggy-genie-ldmy.onrender.com/readyz) and reload the application.
 
-Connect an MCP client to `https://twiggy-genie-ldmy.onrender.com/mcp` with Streamable HTTP and a per-user bearer token. Sign in to the web app and use its MCP connection flow to request a token. Keep the token private. Do not put it in a repository, issue, recording, or chat transcript.
+## Technology stack
 
-The public evaluation-token route is available during the approved judging window. Omit the legacy `X-Eval-Key` header. The route accepts it but ignores its value.
+| Layer | Technologies |
+| --- | --- |
+| Web interface | React, Vite, CSS Modules |
+| Application | TypeScript, Node.js 24, Express |
+| Data | PostgreSQL on Neon |
+| AI and integration | Groq GPT-OSS 20B, TypeScript MCP SDK, Streamable HTTP |
+| Deployment | Render, Docker Compose for local PostgreSQL |
 
-```http
-POST /api/eval/token
-Content-Type: application/json
+## Connect an AI assistant
 
-{"city":"Bengaluru","diet":"veg","allergens":[],"budget":500}
+[MCP endpoint](https://twiggy-genie-ldmy.onrender.com/mcp) for Streamable HTTP clients.
+
+Use an MCP client that supports Streamable HTTP. Sign in to Twiggy Genie and select **MCP connection** to obtain a per-user bearer token. Configure the client with the endpoint and the header `Authorization: Bearer <token>`.
+
+The public MCP interface exposes eight typed tools:
+
+| Tool | Function |
+| --- | --- |
+| `search_restaurants` | Find eligible restaurants and dishes. |
+| `get_menu` | Retrieve the current menu for a restaurant. |
+| `add_to_cart` | Set the quantity of a dish in the cart. |
+| `view_cart` | Retrieve the current cart and total. |
+| `preview_order` | Validate the cart and obtain a confirmation ID. |
+| `place_order` | Place an order with the valid confirmation ID. |
+| `track_order` | Retrieve the current order status. |
+| `cancel_order` | Cancel an eligible order. |
+
+Call `preview_order` before `place_order`. Show the preview to the user and obtain explicit approval. For totals above ₹2,000, obtain the additional acknowledgment required by the tool schema. See [the interface contracts](contracts/README.md).
+
+### Test access
+
+The evaluation route creates an isolated account with the supplied profile and returns an MCP bearer token. It does not require a shared password or an evaluation-key header.
+
+```bash
+curl -X POST https://twiggy-genie-ldmy.onrender.com/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":[],"city":"Bengaluru","budget":500}'
 ```
 
-HTTP 201 returns `{"token":"<evaluation bearer>"}`. Configure an independent MCP client with `Authorization: Bearer <evaluation bearer>`. Each token belongs to a fresh account and expires after 30 minutes. Keep the token private.
+A successful request returns HTTP 201 and `{"token":"<bearer-token>"}`. Use the returned value in your MCP client's authorization header. Evaluation tokens expire after 30 minutes. When issuance is enabled, it accepts up to 60 attempts per 15 minutes per process. Keep all tokens private.
 
-While enabled, anyone who can reach the route can request a token. Each process accepts up to 60 attempts per 15 minutes, including requests with invalid profiles. Disable issuance when the approved window ends and verify HTTP 404. Issued tokens remain usable until expiry or revocation.
+## Local development
 
-## Local setup
+Requirements: Node.js 24, npm, Docker with Compose, and the authorized catalogue archive. Obtain the archive from its authorized source; see [dataset setup](datasets/README.md).
 
-### Requirements
-
-- Node.js 24
-- npm
-- Docker Desktop with Docker Compose
-- The authorized dataset ZIP from the Round 2 portal
-
-Do not commit or redistribute the dataset. Follow [datasets/README.md](datasets/README.md).
-
-### Install and configure
-
-From the repository root:
+Clone the repository and run these commands from its root (PowerShell):
 
 ```powershell
+git clone https://github.com/anand-das19/twiggy-genie.git
+cd twiggy-genie
 Copy-Item .env.example .env
 npm ci
 docker compose -f infrastructure/compose.yml up -d
+```
+
+Use the local database defaults from [`.env.example`](.env.example). In your copied `.env`, set `DATA_ARCHIVE` to the authorized ZIP path. Then initialize and start the application:
+
+```powershell
 npm run db:migrate
 npm run db:seed
 npm run build
-```
-
-Copy [`.env.example`](.env.example) to configure local PostgreSQL and fixture AI mode. Set `DATA_ARCHIVE` to the authorized ZIP path before seeding. For a local live-model run, set `AI_MODE=live` and enter a Groq key in the ignored `.env` file. Leave evaluation disabled during normal local operation.
-
-Start the assembled API:
-
-```powershell
 npm run dev
 ```
 
-Open [the local app](http://127.0.0.1:8080). For frontend hot reload, set `PUBLIC_ORIGIN=http://127.0.0.1:5173` in `.env` and restart the API. Start Vite separately and open [its local URL](http://127.0.0.1:5173). Vite proxies `/api` to the local API. The assembled URL serves the independent MCP endpoint.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080/). Use fixture mode for local development without a model credential. For live inference, set `AI_MODE=live` and configure `GROQ_API_KEY` in the ignored `.env` file. Never commit secrets or the authorized dataset.
 
-```powershell
-npm run dev --workspace @twiggy-genie/frontend
-```
+For frontend hot reload, set `PUBLIC_ORIGIN=http://127.0.0.1:5173`, restart the API, and run `npm run dev --workspace @twiggy-genie/frontend`. Open port 5173; Vite proxies API requests to the local backend.
 
-Check the contracts and local tests:
+## Testing and evaluation
 
-```powershell
+```bash
 npm run check:contracts
-npm run typecheck:fixture
-npm run test:fixture
+npm test
 npm run test:eval
+npm run build
 ```
 
-`npm test` runs the root checks and the component suites. Database and browser tests may need an isolated test database and the authorized archive.
+Use an isolated PostgreSQL database and the authorized archive for database-backed and browser tests. The [evaluation runner](infrastructure/eval/run.ts) executes the sample intents with the configured application. See the [deployment guide](infrastructure/deploy.md) for runner configuration and [evaluation reports](infrastructure/reports/) for the measured results.
 
-## Use Genie
+| Measured run | Task success | Reported violations | Mean tool calls | Median latency | Listed-price equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial full evaluation | 19/25 (76%) | 6 | 1.84 | 2.08 s | $0.003934 |
+| First focused evaluation | 1/4 (25%) | 3 | 3.75 | 2.79 s | $0.000823 |
+| Second focused evaluation | 3/4 (75%) | 1 | 7.00 | 24.48 s | $0.001160 |
+| Later full evaluation | 19/25 (76%) | 6 | 1.88 | 20.34 s | $0.004311 |
 
-Create an account and save a profile. Search the catalogue or open Genie chat. For grouped results, identify the displayed dish by its full name, restaurant, and price. Ask to change the quantity or request a new preview. Review the item, quantity, and total. Type `Yes, confirm my order.` after the preview or use the confirmation action. A total above INR 2,000 needs a second acknowledgment.
+The [later full evaluation report](infrastructure/reports/final-candidate-20261227.md) records zero safety violations and six task-expectation failures. No case in that run reached order placement; separate integration and production checks verified ordering and duplicate protection. Latency includes rate-limit pacing. Listed-price equivalents are estimates, not billed amounts. These are separate runs from earlier releases, not a new evaluation score for the deployed version.
 
-Search and ordering follow the restaurant's current hours in India Standard Time, including overnight hours. Genie can explain when the current search finds dishes at closed restaurants. A specific dish that has become unavailable can require a new choice.
+## Limitations
 
-## MCP tools
+- Natural-language search can return irrelevant results or require clarification. Exact dish selection is more reliable.
+- The chat returns a complete response per turn. Order tracking updates arrive separately through server-sent events.
+- Voice input and playback are unavailable.
+- Recommendations use the current catalogue search window and refresh when the panel mounts or the profile changes.
+- Delivery estimates and order progression are simulations, not live restaurant or courier data.
+- Free-tier hosting can sleep or reach resource limits. See [deployment and operation](infrastructure/deploy.md).
 
-The public MCP server exposes:
+## AI use
 
-`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`.
-
-Use a token created for the account that owns the cart. Call `preview_order` before `place_order` and pass its current confirmation ID. For a total above INR 2,000, the client must supply the required high-value acknowledgment. The server cannot prove what an external client showed to its user, so the client must ask for approval before it calls `place_order`.
-
-## Evaluation evidence
-
-The reports are separate runs. Do not combine them into a new full-run score.
-
-| Run | Cases | Task success | Constraint violations | Mean tool calls | Median / maximum latency | Input / output tokens | Safety violations | Task expectation failures | Listed-price equivalent |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Original full run | 25 | 19/25 (76%) | 6 | 1.84 | 2,078 / 2,721 ms | 17,296 / 2,761 | Not split in the original report | Not split in the original report | USD 0.003934 |
-| Previous focused run | 4 | 1/4 (25%) | 3 terminal expectation failures | 3.75 | 2,792 / 35,058 ms | 3,678 / 550 | No recorded guardrail failure | 3 terminal expectation failures | USD 0.000823 |
-| Latest focused run | 4 | 3/4 (75%) | 1 | 7.00 | 24,482 / 26,052 ms | 5,154 / 789 | 0 | 1 | USD 0.001160 |
-| Final integrated run | 25 | 19/25 (76%) | 6 | 1.88 | 20,339 / 41,828 ms | 17,702 / 3,616 | 0 | 6 | USD 0.004311 |
-
-The 3/4 focused run verified a persisted order after explicit confirmation in cases 1, 8, and 22. Case 2 returned a question with no dish matches in that run. Cases 5 and 15 retain their documented catalogue and budget conflicts. The original full run recorded USD 0 provider spend. The available records omit billing data for those runs. Listed-price equivalents estimate the cost at the published API price.
-
-See the separate machine-readable records in [`infrastructure/reports/`](infrastructure/reports/). The evaluation ran against Groq `openai/gpt-oss-20b` in live mode. Fixture and degraded results must remain separate from live results.
-
-The [final integrated report](infrastructure/reports/final-candidate-20261227.md) explains the six failures and the independent order checks. Its latency includes rate-limit pacing.
-
-## Known limits
-
-- Cart and preview details appear after a turn. The UI has no separate cart panel that updates live.
-- Genie asks for the full dish, restaurant, and price when a numbered reference is ambiguous across groups. Use one cart change at a time. A quantity change can include a preview.
-- A single conversational turn that changes the budget and cart quantity together can require clarification. Send those changes as separate turns, then request a new preview.
-- A search for vegetarian noodles under INR 300 returned unrelated dishes in one browser rehearsal. A separate diagnostic normalized the request correctly. The cause of the browser result remains unverified.
-- Case 5 asks for an unavailable Pune dish and conflicts with its saved INR 400 budget and high-value expectation.
-- Case 15 asks for a Delhi dish that is absent from the authorized catalogue.
-- Render and provider quotas can delay or limit a live demo. No plan guarantees uptime.
-- Neon Free publishes 100 compute-unit hours per project per month, 1 GB storage per project, and 5 GB public egress per project. Check the account dashboard for current usage. [Neon plan limits](https://neon.com/pricing)
-- Groq listed limits for the configured GPT-OSS 20B model are 10 requests per minute, 100 per day, 8,000 tokens per minute, and 200,000 per day. Account limits can vary. Application controls add a lower request cap and a reserve for evaluation. [Groq rate limits](https://console.groq.com/docs/rate-limits)
-- Public token issuance creates account and profile records that persist after token expiry. Evaluation accounts can use Genie and consume the shared Groq quota.
-- The external client is responsible for showing an order preview and obtaining user approval before it calls the MCP placement tool.
-
-## AI-assisted development
-
-The entrant directed the work and reviewed interfaces, tests, release changes, and measured results. The log below summarizes the recorded assistance.
-
-| Workstream | AI assistance |
-|---|---|
-| D1 Frontend | Helped implement the account, profile, catalogue, cart, and Genie screens. Helped write frontend tests and prepare browser checks. |
-| D2 Backend | Helped implement PostgreSQL persistence, authentication, commerce operations, opening-hours enforcement, and transaction and migration tests. |
-| D3 AI engine | Helped design structured intent extraction and implement deterministic selection, restrictions, previews, and confirmation. Helped diagnose model responses and write focused regression tests. |
-| D4 MCP | Helped implement the eight tools, authentication, and the shared backend adapter. Helped prepare independent client checks. |
-| D5 Infrastructure | Codex and Antigravity assisted with local assembly, contract checks, the evaluation harness, deployment, release documentation, and enhancement integration. Codex helped verify tracking and recommendations and remove experimental voice from the candidate. |
-
-Groq GPT-OSS 20B processes intent at runtime. Commerce rules enforce eligibility and order safety in code. Live evaluation reports record the model runs separately from deterministic tests and manual checks.
-
-## Submission checklist
-
-| Official brief item | Status and evidence |
-|---|---|
-| M1: Signup, login, profile, and per-user data | Verified by frontend and backend tests and assembled browser checks. |
-| M2: Commerce search, cart, preview, order lifecycle, and closed-restaurant rules | Verified by backend tests and seeded integration checks. Orders are simulated. |
-| M3: Eight typed, authenticated MCP tools and confirmation ID enforcement | Verified through an independent MCP SDK client and seeded integration. The deployment guide describes the public checks. |
-| M4: Genie natural-language, multi-turn edits, clarification, and confirmation | Verified in assembled tests and live cases. Ambiguous references require clarification. |
-| M5: Code-level diet, allergen, budget, high-value, and injection guardrails | Verified by component tests, the R007 regression, and assembled state checks. |
-| M6: Reproducible evaluation of at least 25 intents and honest results | Both full live runs covered 25 cases and passed 19 (76%). Each run has its own report. |
-| G1: Streaming replies and readable tool trace | Chat returns one complete response per turn. The API includes a tool trace. The UI does not display it. |
-| G2: Preference memory from order history | Not verified. |
-| G3: Live order tracking pushed into chat | Included in the enhancement candidate. See the demo guide for local verification. |
-| Engineering: Deployment, README, architecture, tests | Public Free deployment and local documents are recorded. Final live rehearsal remains open. |
-| Bonus | Time-of-day recommendations are included in the enhancement candidate. Experimental voice is excluded. |
-
-GitHub reports that the public repository was created on 23 December 2026 at 11:00:27 UTC, after the Round 2 brief unlock. The internal deployment plan targets availability through 31 January 2027. Check the portal for its deadline and hosting requirements. Complete the browser rehearsal before submission.
+AI assistants, including Codex and Antigravity, helped design, implement, debug, test, and document the application. At runtime, Groq-hosted GPT-OSS 20B interprets natural-language requests. Application code validates and executes commerce operations.
